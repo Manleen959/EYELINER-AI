@@ -1,119 +1,126 @@
-# EyeLiner AI ✦ Camera-Based Geometric Eyeliner Recommendation
+# EyeLiner AI ✦ Precision Geometric Eyeliner Studio
 
-A production-ready web application providing personalized eyeliner styling recommendations tailored to your individual eyelid anatomy, canthal tilt, and skin undertone.
+A production-grade, privacy-first computer vision web application providing personalized eyeliner styling recommendations tailored to your exact eyelid anatomy, canthal tilt, and Monk Skin Tone.
 
 Built with **Next.js 14 (App Router)**, **TypeScript**, **Tailwind CSS**, **Google MediaPipe Tasks Vision**, and optional server-side **NVIDIA Nemotron Multimodal Vision**.
 
 ---
 
-## 🎨 Theme: Pearl & Metallic Pink
-
+## 🎨 Theme: "Pearl & Metallic Pink"
 - **Base Background:** Clean White (`#FFFFFF`)
 - **Pearl Surfaces:** Soft Iridescent Pearl (`#FFF7FA`, `#FEEFF4`)
-- **Metallic Pink Accents:** `linear-gradient(135deg, #F7C6D9, #E8A1BF, #D4789F, #F4D2E1)`
-- **Typography:** Charcoal (`#2B2B33`), with **Playfair Display** for headings and **Inter** for UI/body text
-- **Component Design:** Rounded-2xl subtle glass cards (`backdrop-blur-md`), gentle box-shadows, and a high-sheen hover transition effect on interactive elements.
+- **Metallic Pink Gradient:** `linear-gradient(135deg, #F7C6D9, #E8A1BF, #D4789F, #F4D2E1)`
+- **Typography:** Charcoal text (`#2B2B33`), with **Playfair Display** for headings and **Inter** for UI/body text
+- **Components:** Rounded-2xl glass cards (`backdrop-blur-md`), pearl shadows, and subtle sheen micro-animations.
 
 ---
 
-## 🏛️ Core Architectural Principles
+## 🏛️ System Architecture
 
-1. **NO Model Training**: MediaPipe 468-point facial landmarks and deterministic anatomical formulas are the **authoritative primary pipeline**.
-2. **NVIDIA Nemotron as Optional Second Opinion**:
-   - Requires a separate, explicit user opt-in consent checkbox.
-   - Client sends **only a 128x128px cropped eye patch**, never the full video frame or face.
-   - Ephemeral processing; zero biometric storage.
-   - Enforces a strict **8-second server-side timeout (`AbortController`)** with automatic graceful degradation to MediaPipe alone if unreachable.
-   - **Never overrides** geometric shape classifications; provides subtle formula and finish suggestions only.
-3. **Transparent Confidence & Manual Override**: Every prediction shows confidence metrics; users can manually calibrate their eye shape and undertone at any time.
-4. **Mandatory Patch-Test Protocol**: Prominent cosmetic and medical disclaimers guiding users on safe 24-hour skin patch testing before applying pigments.
+```mermaid
+flowchart TD
+    User([User uploads photo]) --> EXIF[EXIF orientation & 1280px downscale]
+    EXIF --> Gate{Quality Gate Check}
+    Gate -- Fails --> Reject[Friendly quality error prompt]
+    Gate -- Passes --> MP[MediaPipe 478 FaceMesh in IMAGE mode]
+    
+    MP --> Geo[Bilateral Eye Geometry:\nCanthal tilt, aperture, crease occlusion]
+    MP --> Color[Cheek & Forehead Patches:\nGray-World WB, CIEDE2000 Monk Skin Tone 1-10]
+    
+    Geo --> Rules[Rule Engine: eyeshape-rules.json]
+    Color --> RulesRec[Recommender: rules.json]
+    
+    Rules --> Result[Predicted Eye Shape + Confidence + Explainability]
+    RulesRec --> RecResult[Ranked Colors, Type, Hardness, Smudge Band]
+    
+    Result --> Consent{User Nemotron Opt-in?}
+    Consent -- No --> Primary[Pure MediaPipe Rule Output]
+    Consent -- Yes --> Crop[256px Crop Eye/Cheek < 300KB]
+    Crop --> NemoAPI[/api/verify: NVIDIA Nemotron Vision 8s timeout]
+    NemoAPI --> Fusion[Multimodal Agreement Fusion]
+    
+    Primary --> Canvas[Virtual Try-On 2D Canvas Engine]
+    Fusion --> Canvas
+    Canvas --> UserPreview([Interactive Slider, Finish Controls & PNG Export])
+    Canvas --> CloudSave[Firebase Anonymous Auth & Firestore]
+```
 
 ---
 
-## 📂 Project Structure
+## 🔐 Core Privacy & Ethical Principles
 
-```
-├── app/
-│   ├── layout.tsx         # Root layout with fonts, SEO tags, Navbar & Footer
-│   ├── globals.css        # Pearl & Metallic Pink design tokens & sheen effects
-│   ├── icon.tsx           # Dynamic edge favicon
-│   ├── page.tsx           # Landing page (hero, how-it-works, eye catalog, privacy)
-│   ├── analyze/
-│   │   └── page.tsx       # Live camera studio, questionnaire, results & manual override
-│   ├── history/
-│   │   └── page.tsx       # Look Vault (saved looks from Firestore/local cache)
-│   ├── evaluation/
-│   │   └── page.tsx       # Precision metrics dashboard, latency SLAs, benchmarks
-│   ├── about/
-│   │   └── page.tsx       # Methodology, geometric rules, limitations & ethics
-│   └── api/
-│       └── nemotron/
-│           └── route.ts   # Secure server-side route for optional Nemotron second opinion
-├── components/
-│   ├── Navbar.tsx         # Navigation bar with mobile drawer and privacy badges
-│   ├── Footer.tsx         # Footer with mandatory patch-test cosmetic disclaimer
-│   ├── LoadingSkeleton.tsx# Shimmer skeletons for camera and data cards
-│   └── ErrorBanner.tsx    # Accessible error notifications with retry callbacks
-├── lib/
-│   ├── vision.ts          # MediaPipe FaceLandmarker loader and 128px eye cropper
-│   ├── eyeshape.ts        # Canthal tilt, palpebral aperture, and crease calculations
-│   ├── color.ts           # RGB skin undertone calibration and palette matching
-│   ├── recommend.ts       # Eyeliner style, stroke, and formula recommendation engine
-│   ├── nemotron.ts        # NVIDIA Nemotron client with 8-second AbortController
-│   ├── fusion.ts          # Safe prediction fusion prioritizing MediaPipe rules
-│   └── firebase.ts        # Firebase Anonymous Auth & Firestore persistence
-├── data/
-│   ├── styles.ts          # Eye shape taxonomy, SVG strokes, and color database
-│   └── products.ts        # Curated eyeliner formulas with safety patch notes
-├── scripts/
-│   └── test-rules.js      # Automated validation script for geometric rule precision
-├── .env.example           # Template for server and client environment variables
-└── README.md
-```
+1. **NO Model Training**: MediaPipe 478-point facial landmarks and deterministic geometric formulas are the **authoritative primary pipeline**.
+2. **Uploaded Photos Stay in Your Browser**: Photos are never transmitted to Firebase or cloud storage. All landmarking is computed directly in client-side WebAssembly.
+3. **NVIDIA Nemotron as Optional Second Opinion**:
+   - Requires explicit opt-in via a consent checkbox.
+   - Client transmits **only a 256px cropped eye/cheek patch** (under 300KB) with metadata stripped.
+   - Server enforces an **8-second timeout** (`AbortController`), per-IP rate limiting, and strict `zod` validation.
+   - If Nemotron fails or times out, the app functions seamlessly on MediaPipe alone.
+4. **Virtual Try-On is Real-Time Canvas Vectorization**: Eyeliner strokes are mathematically drawn as Catmull-Rom splines above the detected lash line, not generative AI hallucination.
+5. **Mandatory Patch-Test Protocol**: Prominent cosmetic safety and medical disclaimers advise users to perform a 24-hour skin patch test before applying any cosmetic formula.
 
 ---
 
 ## 🚀 Getting Started
 
-### 1. Prerequisites
-- Node.js 18+ (tested on v20 and v24)
-- npm 9+
+### Prerequisites
+- Node.js 18+ (tested on Node v20/v24)
+- npm or yarn
 
-### 2. Installation
+### Installation
 ```bash
+git clone https://github.com/manleen/eyeliner-ai.git
+cd eyeliner-ai
 npm install
 ```
 
-### 3. Environment Variables
-Copy `.env.example` to `.env.local`:
+### Environment Configuration
+Create a `.env.local` file in the root directory:
 ```bash
-cp .env.example .env.local
+# NVIDIA Nemotron Vision API (Server-side ONLY)
+NVIDIA_API_KEY=your_nvidia_api_key_here
+NEMOTRON_MODEL=nvidia/nemotron-3.5-bolt-e4b
+
+# Firebase Configuration (Anonymous Auth & Firestore)
+NEXT_PUBLIC_FIREBASE_API_KEY=your_firebase_api_key
+NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=your_project.firebaseapp.com
+NEXT_PUBLIC_FIREBASE_PROJECT_ID=your_firebase_project_id
+NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=your_project.appspot.com
+NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=your_sender_id
+NEXT_PUBLIC_FIREBASE_APP_ID=your_app_id
 ```
 
-Configure your credentials:
-- `NVIDIA_API_KEY`: Required only for the optional server-side Nemotron second opinion (`https://integrate.api.nvidia.com/v1`).
-- `NEXT_PUBLIC_FIREBASE_*`: Firebase Anonymous Authentication & Firestore credentials. *(If omitted, the app gracefully falls back to local storage automatically.)*
-
-### 4. Run Development Server
+### Running Locally
 ```bash
+# Launch development server
 npm run dev
-```
-Open [http://localhost:3000](http://localhost:3000) to view the application.
 
-### 5. Automated Rule Validation
-Run the benchmark test suite to verify geometric classification rules:
+# Open http://localhost:3000 in your browser
+```
+
+### Running Checks and Evaluation
 ```bash
+# Typecheck
+npx tsc --noEmit
+
+# ESLint
+npm run lint
+
+# Unit tests
+node scripts/test-color.js
 node scripts/test-rules.js
-```
 
-### 6. Production Build & Typecheck
-```bash
+# Cohen's kappa agreement calculation
+npm run kappa
+
+# Comprehensive evaluation benchmark
+npm run eval
+
+# Production build
 npm run build
 ```
 
 ---
 
-## 🛡️ Privacy & Compliance
-- **Zero Cloud Video Storage**: Video frames are decoded into WebAssembly memory on your client device and never leave your browser.
-- **Cropped ROI Enforcement**: Server API rejects any payload exceeding 128px crop bounds.
-- **Ophthalmic Safety Notice**: Cosmetic algorithms provide aesthetic guidance only. Always conduct a 24-hour forearm patch test before applying any new eyeliner formula.
+## 📄 License
+This project is licensed under the [MIT License](LICENSE).

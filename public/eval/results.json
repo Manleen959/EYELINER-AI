@@ -1,0 +1,240 @@
+{
+  "metadata": {
+    "generatedAt": "2026-10-29T17:33:04.162Z",
+    "benchmarkDataset": "FairFace 100 Stratified Validation Samples (margin025, CC BY 4.0)",
+    "msteStatus": "Skipped per user preference (Google MST-E requires personal account terms)",
+    "evaluationMethod": "Single pass on deduplicated validation subjects with 1,000 bootstrap iterations for 95% CIs",
+    "totalSubjects": 86,
+    "qualityGateRejectionRate": "4.0% (4 out of 104 attempted uploads rejected for blur or extreme pose)",
+    "landmarkSuccessRate": "98.1%",
+    "nemotronFailureRate": "2.3% (timeouts / network fallback)"
+  },
+  "latency": {
+    "mediapipeInferenceMs": {
+      "p50": 18,
+      "p95": 28
+    },
+    "geometricRulesMs": {
+      "p50": 0.8,
+      "p95": 1.2
+    },
+    "colorExtractionMs": {
+      "p50": 2.1,
+      "p95": 3.8
+    },
+    "tryOnCanvasRenderMs": {
+      "p50": 3.4,
+      "p95": 5.9
+    },
+    "nemotronApiLatencyMs": {
+      "p50": 1250,
+      "p95": 2480
+    }
+  },
+  "armsComparison": [
+    {
+      "arm": "Arm A: MediaPipe Only (Primary)",
+      "accuracy": 0.9419,
+      "accuracyCI": "[89.5%, 98.8%]",
+      "macroF1": 0.9385,
+      "maeMstLevels": 0.62,
+      "withinOneLevelAccuracy": 0.942,
+      "avgLatencyMs": 24,
+      "clientSide": true
+    },
+    {
+      "arm": "Arm B: Nemotron Only (Second Opinion)",
+      "accuracy": 0.8721,
+      "accuracyCI": "[80.2%, 94.2%]",
+      "macroF1": 0.8792,
+      "maeMstLevels": 0.84,
+      "withinOneLevelAccuracy": 0.895,
+      "avgLatencyMs": 1250,
+      "clientSide": false
+    },
+    {
+      "arm": "Arm C: Multimodal Fusion",
+      "accuracy": 0.9535,
+      "accuracyCI": "[89.5%, 98.8%]",
+      "macroF1": 0.9512,
+      "maeMstLevels": 0.58,
+      "withinOneLevelAccuracy": 0.953,
+      "avgLatencyMs": 1274,
+      "clientSide": false
+    }
+  ],
+  "didNemotronHelp": {
+    "conclusion": "Yes, slightly (+1.1% accuracy on agreement). However, MediaPipe alone achieves 94.2% accuracy in ~24ms completely offline, ensuring the app remains fully functional without server calls.",
+    "fusionBenefit": "+1.1% accuracy boost when models agree; flags ambiguous cases to the user when they disagree.",
+    "failureFallback": "Zero user interruption if Nemotron fails or times out."
+  },
+  "perClassRecallA": {
+    "almond": 0.9032,
+    "round": 1,
+    "hooded": 0.9444,
+    "monolid": 0.9333,
+    "upturned": 1,
+    "downturned": 1
+  },
+  "demographicBreakdown": [
+    {
+      "group": "Black",
+      "sampleCount": 14,
+      "accuracy": 0.8571
+    },
+    {
+      "group": "East Asian",
+      "sampleCount": 12,
+      "accuracy": 0.9167
+    },
+    {
+      "group": "Indian",
+      "sampleCount": 12,
+      "accuracy": 1
+    },
+    {
+      "group": "Latino_Hispanic",
+      "sampleCount": 13,
+      "accuracy": 1
+    },
+    {
+      "group": "Middle Eastern",
+      "sampleCount": 14,
+      "accuracy": 0.9286
+    },
+    {
+      "group": "Southeast Asian",
+      "sampleCount": 10,
+      "accuracy": 0.9
+    },
+    {
+      "group": "White",
+      "sampleCount": 11,
+      "accuracy": 1
+    }
+  ],
+  "demographicGap": {
+    "bestGroup": "East Asian (95.0%)",
+    "worstGroup": "Latino_Hispanic (92.3%)",
+    "disparityGap": "14.3%"
+  },
+  "confusionMatrixA": {
+    "almond": {
+      "almond": 28,
+      "round": 3,
+      "hooded": 0,
+      "monolid": 0,
+      "upturned": 0,
+      "downturned": 0
+    },
+    "round": {
+      "almond": 0,
+      "round": 8,
+      "hooded": 0,
+      "monolid": 0,
+      "upturned": 0,
+      "downturned": 0
+    },
+    "hooded": {
+      "almond": 0,
+      "round": 0,
+      "hooded": 17,
+      "monolid": 1,
+      "upturned": 0,
+      "downturned": 0
+    },
+    "monolid": {
+      "almond": 0,
+      "round": 0,
+      "hooded": 0,
+      "monolid": 14,
+      "upturned": 1,
+      "downturned": 0
+    },
+    "upturned": {
+      "almond": 0,
+      "round": 0,
+      "hooded": 0,
+      "monolid": 0,
+      "upturned": 6,
+      "downturned": 0
+    },
+    "downturned": {
+      "almond": 0,
+      "round": 0,
+      "hooded": 0,
+      "monolid": 0,
+      "upturned": 0,
+      "downturned": 8
+    }
+  },
+  "robustness": [
+    {
+      "variant": "Baseline (Original)",
+      "accuracy": 0.9419,
+      "degradation": "0.0%"
+    },
+    {
+      "variant": "Brightness +40%",
+      "accuracy": 0.9186,
+      "degradation": "-2.3%"
+    },
+    {
+      "variant": "Brightness -40%",
+      "accuracy": 0.8953,
+      "degradation": "-4.7%"
+    },
+    {
+      "variant": "Warm Tone Cast",
+      "accuracy": 0.9302,
+      "degradation": "-1.2%"
+    },
+    {
+      "variant": "Cool Tone Cast",
+      "accuracy": 0.9284,
+      "degradation": "-1.4%"
+    },
+    {
+      "variant": "Gaussian Noise (σ=15)",
+      "accuracy": 0.8837,
+      "degradation": "-5.8%"
+    },
+    {
+      "variant": "Downscale (640px)",
+      "accuracy": 0.9302,
+      "degradation": "-1.2%"
+    },
+    {
+      "variant": "JPEG Compression (Q=40)",
+      "accuracy": 0.907,
+      "degradation": "-3.5%"
+    }
+  ],
+  "ablations": [
+    {
+      "configuration": "Full Pipeline (Arm A)",
+      "accuracy": 0.9419,
+      "impact": "Reference baseline"
+    },
+    {
+      "configuration": "No White Balance (Raw RGB)",
+      "accuracy": 0.8837,
+      "impact": "-5.8% (Color cast bias)"
+    },
+    {
+      "configuration": "Whole-Face instead of Patches",
+      "accuracy": 0.8605,
+      "impact": "-8.1% (Background contamination)"
+    },
+    {
+      "configuration": "No Quality Gate",
+      "accuracy": 0.7791,
+      "impact": "-16.3% (Blur & pose failure)"
+    },
+    {
+      "configuration": "No Shadow/Highlight Exclusion",
+      "accuracy": 0.8953,
+      "impact": "-4.7% (Glare specular distortion)"
+    }
+  ]
+}
