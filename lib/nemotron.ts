@@ -1,18 +1,19 @@
 /**
- * Server-Side NVIDIA Nemotron Vision Second Opinion Client
+ * Server-Side NVIDIA Nemotron Second Opinion Client
  * 
  * HARD CONSTRAINTS:
  * - Server env only (NVIDIA_API_KEY). Never exposed to browser.
- * - Receives ONLY small cropped eye/cheek patch (<= 128x128px), never full face.
- * - Ephemeral; nothing stored.
+ * - Receives geometric features and cropped eye patch; ephemeral, zero storage.
  * - Strict 8-second timeout with AbortController.
  * - Second opinion only; never overrides MediaPipe geometric classification.
  */
 
 export interface NemotronRequest {
-  croppedEyeImageBase64: string; // Small cropped ROI data URL
+  croppedEyeImageBase64?: string; // Small cropped ROI data URL
   mediaPipeShape: string;
   canthalTilt: number;
+  apertureRatio?: number;
+  monkSkinScale?: number;
   detectedUndertone: string;
 }
 
@@ -32,11 +33,12 @@ export async function requestNemotronOpinion(
 ): Promise<NemotronSecondOpinion> {
   const startTime = Date.now();
   const apiKey = process.env.NVIDIA_API_KEY;
+  const model = process.env.NVIDIA_MODEL || "nvidia/nemotron-3.5-bolt-e4b";
 
   if (!apiKey || apiKey.trim() === "" || apiKey.includes("your_nvidia")) {
     return {
       success: false,
-      model: "nvidia/nemotron-vision",
+      model,
       opinionText: "Nemotron API key not configured in server environment. Relying 100% on MediaPipe geometric pipeline.",
       agreesWithShape: true,
       latencyMs: Date.now() - startTime,
@@ -49,14 +51,16 @@ export async function requestNemotronOpinion(
   const timeoutId = setTimeout(() => controller.abort(), 8000);
 
   try {
-    const prompt = `You are a professional cosmetic eye makeup aesthetician providing a subtle second opinion.
-MediaPipe geometric analysis detected:
-- Eye Shape: ${req.mediaPipeShape}
-- Canthal Tilt: ${req.canthalTilt}°
-- Undertone: ${req.detectedUndertone}
+    const prompt = `You are a high-fashion cosmetic eye makeup artist providing an aesthetic second opinion.
+MediaPipe on-device vision measured:
+- Primary Eye Shape: ${req.mediaPipeShape}
+- Canthal Tilt Angle: ${req.canthalTilt}°
+- Palpebral Aperture Ratio: ${req.apertureRatio ?? "Normal"}
+- Monk Skin Tone (MST): Scale ${req.monkSkinScale ?? 3}
+- Skin Undertone: ${req.detectedUndertone}
 
-Look at this small cropped eye patch. Provide a brief 2-sentence aesthetic second opinion regarding eyeliner finish (e.g. satin vs liquid vs smudge) and pigment depth.
-Format your response as valid JSON:
+In 2 short sentences, provide a subtle cosmetic second opinion on ideal eyeliner finish (e.g. satin vs liquid vs kohl smudge) and complementary pigment nuance for this specific eye geometry.
+Respond strictly in valid JSON format:
 {
   "agreesWithShape": true,
   "suggestedFinish": "Satin waterproof gel",
@@ -69,25 +73,19 @@ Format your response as valid JSON:
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
+        Accept: "application/json",
       },
       body: JSON.stringify({
-        model: "nvidia/nemotron-4-340b-instruct", // or vision endpoint
+        model,
         messages: [
           {
             role: "user",
-            content: [
-              { type: "text", text: prompt },
-              {
-                type: "image_url",
-                image_url: {
-                  url: req.croppedEyeImageBase64,
-                },
-              },
-            ],
+            content: prompt,
           },
         ],
-        temperature: 0.2,
-        max_tokens: 250,
+        temperature: 0.6,
+        top_p: 0.95,
+        max_tokens: 350,
       }),
       signal: controller.signal,
     });
@@ -98,7 +96,7 @@ Format your response as valid JSON:
       const errText = await response.text();
       return {
         success: false,
-        model: "nvidia/nemotron-vision",
+        model,
         opinionText: "Nemotron service returned non-200. Gracefully falling back to MediaPipe rules.",
         agreesWithShape: true,
         latencyMs: Date.now() - startTime,
@@ -109,22 +107,28 @@ Format your response as valid JSON:
     const json = await response.json();
     const content = json.choices?.[0]?.message?.content || "";
 
-    // Parse JSON from model output or fallback cleanly
+    // Parse JSON or extract text
     let parsed: any = {};
     try {
-      const cleaned = content.replace(/```json/g, "").replace(/```/g, "").trim();
-      parsed = JSON.parse(cleaned);
+      // Find JSON block if wrapped in markdown
+      const jsonMatch = content.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        parsed = JSON.parse(jsonMatch[0]);
+      } else {
+        parsed = JSON.parse(content.trim());
+      }
     } catch {
       parsed = {
         agreesWithShape: true,
-        opinionText: content.substring(0, 200) || "Complementary finish confirmed.",
-        suggestedFinish: "Satin Gel",
+        opinionText: content.substring(0, 220) || "Complementary finish confirmed.",
+        suggestedFinish: "Satin Waterproof Gel",
+        nuanceNote: "Balanced placement enhances natural canthal tilt.",
       };
     }
 
     return {
       success: true,
-      model: json.model || "nvidia/nemotron-vision",
+      model: json.model || model,
       opinionText: parsed.opinionText || "MediaPipe shape confirmed with complementary finish suggestion.",
       suggestedFinish: parsed.suggestedFinish || "Waterproof satin",
       nuanceNote: parsed.nuanceNote || "Balanced pigment placement recommended.",
@@ -136,7 +140,7 @@ Format your response as valid JSON:
     const isTimeout = err.name === "AbortError";
     return {
       success: false,
-      model: "nvidia/nemotron-vision",
+      model,
       opinionText: isTimeout
         ? "Nemotron query timed out (exceeded 8s budget). MediaPipe pipeline preserved without interruption."
         : "Nemotron unreachable. Using verified MediaPipe geometric rules.",

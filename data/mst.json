@@ -1,0 +1,12 @@
+[
+  { "scale": 1, "hex": "#f6ede4", "label": "Monk Scale 01", "name": "Fair Ivory" },
+  { "scale": 2, "hex": "#f3e7db", "label": "Monk Scale 02", "name": "Warm Porcelain" },
+  { "scale": 3, "hex": "#f7ead0", "label": "Monk Scale 03", "name": "Golden Alabaster" },
+  { "scale": 4, "hex": "#eadaba", "label": "Monk Scale 04", "name": "Light Beige" },
+  { "scale": 5, "hex": "#d7bd96", "label": "Monk Scale 05", "name": "Medium Golden" },
+  { "scale": 6, "hex": "#a07e56", "label": "Monk Scale 06", "name": "Caramel Tan" },
+  { "scale": 7, "hex": "#825c43", "label": "Monk Scale 07", "name": "Rich Amber" },
+  { "scale": 8, "hex": "#604134", "label": "Monk Scale 08", "name": "Chestnut Bronze" },
+  { "scale": 9, "hex": "#3a312a", "label": "Monk Scale 09", "name": "Deep Espresso" },
+  { "scale": 10, "hex": "#292420", "label": "Monk Scale 10", "name": "Rich Obsidian" }
+]

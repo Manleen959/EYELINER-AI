@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
+import Image from "next/image";
 import {
   Camera,
   Upload,
@@ -18,6 +19,10 @@ import {
   Eye,
   Layers,
   HelpCircle,
+  CheckCircle2,
+  XCircle,
+  FileImage,
+  Lock,
 } from "lucide-react";
 import { EyeShapeType, UndertoneType, EYE_SHAPES_DATA, STYLES_CATALOG } from "@/data/styles";
 import {
@@ -27,24 +32,50 @@ import {
   extractMetricsFromLandmarks,
   NormalizedLandmark,
 } from "@/lib/eyeshape";
-import { UndertoneAnalysis, sampleCanvasRGB, classifyUndertoneFromRGB } from "@/lib/color";
+import {
+  DetailedSkinAnalysis,
+  analyzeSkinPixels,
+  classifyUndertoneFromRGB,
+  MonkSkinToneMatch,
+  UndertoneResult,
+} from "@/lib/color";
 import { generateRecommendation, RecommendationResult, UserPreferences } from "@/lib/recommend";
 import { fusePredictions, FusedRecommendation } from "@/lib/fusion";
-import { cropEyeRegion, getFaceLandmarker } from "@/lib/vision";
+import {
+  getFaceLandmarker,
+  cropEyeRegion,
+  evaluateQualityGate,
+  extractSkinPatches,
+  VisionFrameCollector,
+  QualityGateResult,
+  VisionAnalysisResult,
+  VisionFrameData,
+} from "@/lib/vision";
 import { getOrCreateAnonymousUser, saveLookToVault } from "@/lib/firebase";
 import ErrorBanner from "@/components/ErrorBanner";
 import { CameraSkeleton } from "@/components/LoadingSkeleton";
 
 export default function AnalyzePage() {
-  // Camera & Video state
+  // Video & Canvas refs
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const arOverlayRef = useRef<HTMLCanvasElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Mode: "camera" | "upload"
+  const [inputMode, setInputMode] = useState<"camera" | "upload">("camera");
+  const [uploadedImageSrc, setUploadedImageSrc] = useState<string | null>(null);
+
+  // Camera & Stream state
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraLoading, setCameraLoading] = useState(false);
-  const [cameraError, setCameraError] = useState<string | null>(null);
-  const [meshDetected, setMeshDetected] = useState(false);
-  const [capturedFrame, setCapturedFrame] = useState<string | null>(null);
+  const [cameraErrorType, setCameraErrorType] = useState<"permission" | "device" | "other" | null>(null);
+  const [showPermissionModal, setShowPermissionModal] = useState(false);
+
+  // Quality Gate & Frame Collection state
+  const frameCollectorRef = useRef<VisionFrameCollector>(new VisionFrameCollector());
+  const [qualityGate, setQualityGate] = useState<QualityGateResult | null>(null);
+  const [framesCollected, setFramesCollected] = useState(0);
+  const [collectionProgress, setCollectionProgress] = useState(0);
 
   // Questionnaire Preferences
   const [preferences, setPreferences] = useState<UserPreferences>({
@@ -58,7 +89,7 @@ export default function AnalyzePage() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [nemotronStatus, setNemotronStatus] = useState<string | null>(null);
 
-  // Current Metrics & Predictions
+  // Current Metrics & Vision Result
   const [liveMetrics, setLiveMetrics] = useState<GeometricMetrics>({
     canthalTiltDegrees: 3.2,
     palpebralApertureRatio: 0.35,
@@ -66,6 +97,7 @@ export default function AnalyzePage() {
     interpupillaryDistance: 0.22,
     confidence: 0.92,
   });
+  const [detailedSkin, setDetailedSkin] = useState<DetailedSkinAnalysis | null>(null);
 
   // Final Fused Result
   const [result, setResult] = useState<FusedRecommendation | null>(null);
@@ -76,14 +108,20 @@ export default function AnalyzePage() {
   const [overrideShape, setOverrideShape] = useState<EyeShapeType | "">("");
   const [overrideUndertone, setOverrideUndertone] = useState<UndertoneType | "">("");
 
-  // Last extracted landmarks
+  // Tracking loop refs
   const lastLandmarksRef = useRef<NormalizedLandmark[] | null>(null);
   const animationFrameIdRef = useRef<number | null>(null);
 
-  // Initialize Camera
+  // Initialize Camera with detailed error diagnostics
   const startCamera = async () => {
     setCameraLoading(true);
-    setCameraError(null);
+    setCameraErrorType(null);
+    setInputMode("camera");
+    setUploadedImageSrc(null);
+    frameCollectorRef.current.reset();
+    setFramesCollected(0);
+    setCollectionProgress(0);
+
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
@@ -104,11 +142,18 @@ export default function AnalyzePage() {
         };
       }
     } catch (err: any) {
-      console.warn("Camera access denied or unavailable:", err);
-      setCameraError(
-        "Camera access was denied or is not supported. You can still test with our Instant Demo Preset or upload a photo below."
-      );
+      console.warn("Camera access error:", err);
       setCameraLoading(false);
+      setCameraActive(false);
+
+      if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
+        setCameraErrorType("permission");
+        setShowPermissionModal(true);
+      } else if (err.name === "NotFoundError" || err.name === "DevicesNotFoundError") {
+        setCameraErrorType("device");
+      } else {
+        setCameraErrorType("other");
+      }
     }
   };
 
@@ -124,58 +169,81 @@ export default function AnalyzePage() {
     setCameraActive(false);
   };
 
-  // Continuous Landmark Tracking Loop
+  // Continuous Landmark Tracking & Quality Gate Loop
   const startTrackingLoop = async () => {
     const landmarker = await getFaceLandmarker();
     let lastVideoTime = -1;
 
     const processFrame = () => {
-      if (
-        videoRef.current &&
-        videoRef.current.readyState >= 2 &&
-        landmarker
-      ) {
+      if (videoRef.current && videoRef.current.readyState >= 2 && landmarker && canvasRef.current) {
         const video = videoRef.current;
         if (video.currentTime !== lastVideoTime) {
           lastVideoTime = video.currentTime;
-          const detections = landmarker.detectForVideo(video, performance.now());
+          const canvas = canvasRef.current;
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
-          if (detections.faceLandmarks && detections.faceLandmarks.length > 0) {
-            const rawLandmarks = detections.faceLandmarks[0];
-            lastLandmarksRef.current = rawLandmarks;
-            setMeshDetected(true);
+          if (ctx) {
+            // Draw video frame to canvas
+            ctx.save();
+            ctx.scale(-1, 1);
+            ctx.drawImage(video, -canvas.width, 0, canvas.width, canvas.height);
+            ctx.restore();
 
-            // Compute geometric metrics
-            const metrics = extractMetricsFromLandmarks(rawLandmarks);
-            setLiveMetrics(metrics);
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const detections = landmarker.detectForVideo(video, performance.now());
+            const faces = detections.faceLandmarks || [];
+            const primaryLandmarks = faces[0];
 
-            // Draw landmark points onto canvas
-            if (canvasRef.current) {
-              const ctx = canvasRef.current.getContext("2d");
-              if (ctx) {
-                ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
-                ctx.fillStyle = "rgba(232, 161, 191, 0.75)";
+            // 1. Evaluate Quality Gate
+            const qResult = evaluateQualityGate(faces.length, primaryLandmarks, imageData);
+            setQualityGate(qResult);
 
-                // Draw select eye points (canthi and contours)
-                const eyeIndices = [33, 133, 159, 145, 263, 362, 386, 374, 27, 257];
-                eyeIndices.forEach((idx) => {
-                  const pt = rawLandmarks[idx];
-                  if (pt) {
-                    ctx.beginPath();
-                    ctx.arc(
-                      pt.x * canvasRef.current!.width,
-                      pt.y * canvasRef.current!.height,
-                      2.5,
-                      0,
-                      2 * Math.PI
-                    );
-                    ctx.fill();
-                  }
-                });
+            if (primaryLandmarks && qResult.passed) {
+              lastLandmarksRef.current = primaryLandmarks;
+
+              // Calculate geometric metrics
+              const metrics = extractMetricsFromLandmarks(primaryLandmarks);
+              setLiveMetrics(metrics);
+
+              // 3. Extract skin patches (forehead, cheeks)
+              const skinPixels = extractSkinPatches(ctx, primaryLandmarks);
+
+              // 2. Collect into 20 good frames collector
+              const frameData: VisionFrameData = {
+                landmarks: primaryLandmarks,
+                geometricMetrics: metrics,
+                skinPixels,
+                quality: qResult,
+                timestamp: Date.now(),
+              };
+
+              frameCollectorRef.current.addFrame(frameData);
+              const count = frameCollectorRef.current.getCount();
+              setFramesCollected(count);
+              setCollectionProgress(frameCollectorRef.current.getProgress());
+
+              // When 20 frames are gathered, compute median result
+              if (frameCollectorRef.current.isComplete()) {
+                const aggregated = frameCollectorRef.current.computeAggregatedResult(qResult);
+                setLiveMetrics(aggregated.medianMetrics);
+                setDetailedSkin(aggregated.skinAnalysis);
               }
+
+              // Draw subtle landmark overlay dots on canvas
+              ctx.fillStyle = "rgba(232, 161, 191, 0.85)";
+              const eyeIndices = [33, 133, 159, 145, 263, 362, 386, 374, 27, 257];
+              eyeIndices.forEach((idx) => {
+                const pt = primaryLandmarks[idx];
+                if (pt) {
+                  // Invert x because video is flipped
+                  const x = (1 - pt.x) * canvas.width;
+                  const y = pt.y * canvas.height;
+                  ctx.beginPath();
+                  ctx.arc(x, y, 2.5, 0, 2 * Math.PI);
+                  ctx.fill();
+                }
+              });
             }
-          } else {
-            setMeshDetected(false);
           }
         }
       }
@@ -185,35 +253,107 @@ export default function AnalyzePage() {
     processFrame();
   };
 
-  // Clean up stream on unmount
-  useEffect(() => {
-    return () => {
-      stopCamera();
-    };
-  }, []);
+  // Image Upload / Sample Photo Analyzer
+  const analyzeStaticImage = async (imgElement: HTMLImageElement) => {
+    stopCamera();
+    setInputMode("upload");
+    const landmarker = await getFaceLandmarker();
+    if (!canvasRef.current || !landmarker) return;
 
-  // Run Full Pipeline
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return;
+
+    canvas.width = imgElement.naturalWidth || 640;
+    canvas.height = imgElement.naturalHeight || 640;
+    ctx.drawImage(imgElement, 0, 0, canvas.width, canvas.height);
+
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const detections = landmarker.detect(imgElement);
+    const faces = detections.faceLandmarks || [];
+    const primaryLandmarks = faces[0];
+
+    const qResult = evaluateQualityGate(faces.length, primaryLandmarks, imageData);
+    setQualityGate(qResult);
+
+    if (primaryLandmarks) {
+      lastLandmarksRef.current = primaryLandmarks;
+      const metrics = extractMetricsFromLandmarks(primaryLandmarks);
+      setLiveMetrics(metrics);
+
+      // Extract skin patches & analyze Monk Skin Tone + Undertone
+      const skinPixels = extractSkinPatches(ctx, primaryLandmarks);
+      const skinAnalysis = analyzeSkinPixels(skinPixels);
+      setDetailedSkin(skinAnalysis);
+
+      setFramesCollected(20);
+      setCollectionProgress(100);
+
+      // Draw landmarks
+      ctx.fillStyle = "rgba(232, 161, 191, 0.9)";
+      const eyeIndices = [33, 133, 159, 145, 263, 362, 386, 374, 27, 257];
+      eyeIndices.forEach((idx) => {
+        const pt = primaryLandmarks[idx];
+        if (pt) {
+          ctx.beginPath();
+          ctx.arc(pt.x * canvas.width, pt.y * canvas.height, 3.5, 0, 2 * Math.PI);
+          ctx.fill();
+        }
+      });
+    }
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const src = event.target?.result as string;
+        setUploadedImageSrc(src);
+        const img = document.createElement("img");
+        img.crossOrigin = "anonymous";
+        img.src = src;
+        img.onload = () => analyzeStaticImage(img);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const loadSamplePhoto = () => {
+    setUploadedImageSrc("/sample-face.jpg");
+    const img = document.createElement("img");
+    img.crossOrigin = "anonymous";
+    img.src = "/sample-face.jpg";
+    img.onload = () => analyzeStaticImage(img);
+  };
+
+  // Run Recommendation Pipeline
   const handleAnalyze = async () => {
     setIsAnalyzing(true);
     setNemotronStatus(null);
     setSaveStatus(null);
 
     try {
-      // Step 1: MediaPipe Rule Classification (authoritative)
+      // Step 1: MediaPipe Geometric Classification (authoritative)
       const shapeClassification = classifyEyeShapeFromMetrics(liveMetrics);
 
-      // Step 2: Undertone Sampling
-      let sampledUndertone: UndertoneAnalysis;
-      if (canvasRef.current && cameraActive) {
-        const ctx = canvasRef.current.getContext("2d");
-        const rgb = ctx ? sampleCanvasRGB(ctx, 0.45, 0.55) : { r: 215, g: 175, b: 160 };
-        sampledUndertone = classifyUndertoneFromRGB(rgb);
+      // Step 2: Skin Undertone & Monk Tone from detailed analysis
+      let undertoneAnalysis;
+      if (detailedSkin) {
+        undertoneAnalysis = {
+          undertone: detailedSkin.undertoneResult.undertone,
+          confidence: Math.min(98, 70 + detailedSkin.monkMatch.confidenceMargin / 2),
+          sampledRGB: detailedSkin.whiteBalancedRGB,
+          recommendedColors: detailedSkin.recommendedColors,
+          explanation: detailedSkin.undertoneResult.explanation,
+          detailedAnalysis: detailedSkin,
+        };
       } else {
-        sampledUndertone = classifyUndertoneFromRGB({ r: 225, g: 180, b: 165 });
+        undertoneAnalysis = classifyUndertoneFromRGB({ r: 220, g: 180, b: 165 });
       }
 
       // Step 3: Base Recommendation
-      const baseRec = generateRecommendation(shapeClassification, sampledUndertone, preferences);
+      const baseRec = generateRecommendation(shapeClassification, undertoneAnalysis, preferences);
 
       // Step 4: Optional Nemotron Second Opinion
       let nemotronOpinion = null;
@@ -223,27 +363,26 @@ export default function AnalyzePage() {
           let croppedCrop = "";
           if (videoRef.current && lastLandmarksRef.current) {
             croppedCrop = cropEyeRegion(videoRef.current, lastLandmarksRef.current) || "";
-          }
-
-          // Fallback minimal eye crop if video not live
-          if (!croppedCrop) {
-            croppedCrop = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP...";
+          } else if (canvasRef.current && lastLandmarksRef.current) {
+            croppedCrop = cropEyeRegion(canvasRef.current, lastLandmarksRef.current) || "";
           }
 
           const response = await fetch("/api/nemotron", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              croppedEyeImageBase64: croppedCrop,
+              croppedEyeImageBase64: croppedCrop || undefined,
               mediaPipeShape: shapeClassification.shape,
               canthalTilt: liveMetrics.canthalTiltDegrees,
-              detectedUndertone: sampledUndertone.undertone,
+              apertureRatio: liveMetrics.palpebralApertureRatio,
+              monkSkinScale: detailedSkin?.monkMatch.scale,
+              detectedUndertone: undertoneAnalysis.undertone,
             }),
           });
 
           if (response.ok) {
             nemotronOpinion = await response.json();
-            setNemotronStatus("Nemotron second opinion received.");
+            setNemotronStatus(`Nemotron second opinion received (${nemotronOpinion.latencyMs}ms).`);
           } else {
             setNemotronStatus("Nemotron unavailable; proceeded seamlessly on MediaPipe alone.");
           }
@@ -323,7 +462,7 @@ export default function AnalyzePage() {
     }
   };
 
-  // Preset quick tester (for immediate verification)
+  // Preset quick tester
   const loadPreset = (presetShape: EyeShapeType, tilt: number, aperture: number, crease: number) => {
     setLiveMetrics({
       canthalTiltDegrees: tilt,
@@ -332,8 +471,20 @@ export default function AnalyzePage() {
       interpupillaryDistance: 0.22,
       confidence: 0.94,
     });
-    setMeshDetected(true);
+    setQualityGate({
+      passed: true,
+      instruction: `Loaded ${EYE_SHAPES_DATA[presetShape].name} demonstration preset.`,
+      metrics: { blurVariance: 85, brightness: 120, yawDeg: 0, pitchDeg: 0, leftEAR: 0.28, rightEAR: 0.28, faceCount: 1 },
+    });
+    setFramesCollected(20);
+    setCollectionProgress(100);
   };
+
+  useEffect(() => {
+    return () => {
+      stopCamera();
+    };
+  }, []);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
@@ -344,12 +495,54 @@ export default function AnalyzePage() {
           Real-Time Eyeliner Geometry Studio
         </h1>
         <p className="text-xs sm:text-sm text-charcoal-600">
-          Position your face in good lighting. MediaPipe calculates your ocular vectors locally in your browser.
+          Position your face in good lighting or upload a portrait. MediaPipe evaluates quality gates, canthal vectors, and Monk Skin Tones locally in your browser.
         </p>
       </div>
 
+      {/* Camera Permission Modal */}
+      {showPermissionModal && (
+        <div className="fixed inset-0 z-50 bg-charcoal/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="glass-card bg-white p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-4 border-2 border-pink-300">
+            <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-700 flex items-center justify-center">
+              <Lock className="w-6 h-6" />
+            </div>
+            <h3 className="font-serif text-xl font-bold text-charcoal">
+              Camera Access Was Blocked
+            </h3>
+            <p className="text-xs text-charcoal-600 leading-relaxed">
+              Your browser currently blocks camera permissions for this site. To unblock:
+            </p>
+            <ol className="text-xs text-charcoal-700 list-decimal pl-4 space-y-1.5">
+              <li>Click the <strong>Tune / Lock icon</strong> on the left side of your browser URL bar.</li>
+              <li>Find <strong>Camera</strong> and toggle it to <strong>Allow</strong>.</li>
+              <li>Click <strong>Reload Page</strong> or click Request Permission below.</li>
+            </ol>
+            <div className="pt-2 flex items-center gap-3">
+              <button
+                onClick={() => {
+                  setShowPermissionModal(false);
+                  startCamera();
+                }}
+                className="btn-metallic text-xs py-2.5 px-4 flex-1 justify-center"
+              >
+                Request Permission Again
+              </button>
+              <button
+                onClick={() => {
+                  setShowPermissionModal(false);
+                  loadSamplePhoto();
+                }}
+                className="btn-outline-metallic text-xs py-2.5 px-4"
+              >
+                Use Sample Photo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left Column: Camera Viewport & Controls (7 Cols) */}
+        {/* Left Column: Camera / Upload Viewport & Controls (7 Cols) */}
         <div className="lg:col-span-7 space-y-6">
           <div className="glass-card p-4 sm:p-6 bg-white/90 relative overflow-hidden">
             {/* Viewport Frame */}
@@ -369,14 +562,14 @@ export default function AnalyzePage() {
                 ref={canvasRef}
                 width={640}
                 height={480}
-                className={`absolute inset-0 w-full h-full object-cover scale-x-[-1] pointer-events-none ${
-                  cameraActive ? "block" : "hidden"
+                className={`absolute inset-0 w-full h-full object-contain ${
+                  cameraActive || uploadedImageSrc ? "block" : "hidden"
                 }`}
               />
 
-              {/* Standby / Inactive Camera Placeholder */}
-              {!cameraActive && (
-                <div className="text-center p-6 space-y-4 max-w-sm">
+              {/* Standby Placeholder when neither Camera nor Upload is active */}
+              {!cameraActive && !uploadedImageSrc && (
+                <div className="text-center p-6 space-y-4 max-w-md">
                   <div className="w-16 h-16 rounded-3xl bg-pearl-100 border border-pink-300/80 flex items-center justify-center mx-auto text-metallic-500 shadow-sm">
                     <Camera className="w-8 h-8" />
                   </div>
@@ -385,64 +578,108 @@ export default function AnalyzePage() {
                       Ready for Landmark Scanning
                     </h3>
                     <p className="text-xs text-charcoal-600">
-                      Camera frames are processed entirely in browser memory. Zero images stored or transmitted.
+                      Choose to turn on your webcam, upload a personal photo, or use our HD sample portrait.
                     </p>
                   </div>
-                  <button
-                    onClick={startCamera}
-                    disabled={cameraLoading}
-                    className="btn-metallic text-xs py-3 px-6 w-full justify-center"
-                  >
-                    {cameraLoading ? (
-                      <>
-                        <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>Initializing Vision Engine...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Camera className="w-4 h-4" />
-                        <span>Turn On Live Camera</span>
-                      </>
-                    )}
-                  </button>
+
+                  <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+                    <button
+                      onClick={startCamera}
+                      disabled={cameraLoading}
+                      className="btn-metallic text-xs py-3 px-5 w-full sm:w-auto justify-center"
+                    >
+                      {cameraLoading ? (
+                        <>
+                          <RefreshCw className="w-4 h-4 animate-spin" />
+                          <span>Initializing Camera...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Camera className="w-4 h-4" />
+                          <span>Turn On Live Camera</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      onClick={loadSamplePhoto}
+                      className="btn-outline-metallic text-xs py-3 px-5 w-full sm:w-auto justify-center text-metallic-700 border-pink-300 hover:bg-pearl-100"
+                    >
+                      <FileImage className="w-4 h-4 text-metallic-500" />
+                      <span>Use Sample HD Photo</span>
+                    </button>
+                  </div>
                 </div>
               )}
 
-              {/* Live Status Overlay Badges */}
-              {cameraActive && (
-                <div className="absolute top-3 left-3 right-3 flex items-center justify-between pointer-events-none">
-                  <div className="flex items-center gap-2 bg-charcoal-900/80 backdrop-blur-md text-white text-[10px] px-3 py-1.5 rounded-full font-mono">
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        meshDetected ? "bg-emerald-400 animate-pulse" : "bg-amber-400"
-                      }`}
-                    />
-                    <span>
-                      {meshDetected
-                        ? "468 Landmark Mesh: Locked"
-                        : "Align Face Center"}
-                    </span>
+              {/* Live Quality Gate Banner on Viewport */}
+              {qualityGate && (
+                <div className="absolute top-3 left-3 right-3 flex items-center justify-between pointer-events-none gap-2">
+                  <div
+                    className={`flex items-center gap-2 backdrop-blur-md text-white text-[10px] px-3 py-1.5 rounded-full font-mono shadow-md ${
+                      qualityGate.passed ? "bg-emerald-900/85" : "bg-rose-900/85"
+                    }`}
+                  >
+                    {qualityGate.passed ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                    ) : (
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
+                    )}
+                    <span className="truncate max-w-[240px] sm:max-w-xs">{qualityGate.instruction}</span>
                   </div>
 
-                  <div className="bg-white/80 backdrop-blur-md border border-pink-200 text-charcoal-900 text-[10px] px-3 py-1 rounded-full font-semibold">
+                  <div className="bg-white/85 backdrop-blur-md border border-pink-200 text-charcoal-900 text-[10px] px-3 py-1 rounded-full font-semibold shadow-xs shrink-0">
                     Tilt: {liveMetrics.canthalTiltDegrees}°
+                  </div>
+                </div>
+              )}
+
+              {/* 20-Frames Accumulator Progress Overlay */}
+              {(cameraActive || uploadedImageSrc) && (
+                <div className="absolute bottom-3 left-3 right-3 bg-white/90 backdrop-blur-md border border-pink-200 rounded-xl p-2.5 shadow-sm">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-charcoal mb-1">
+                    <span>Quality Frames Buffer: {framesCollected} / 20</span>
+                    <span className="text-metallic-600 font-mono">{collectionProgress}% Locked</span>
+                  </div>
+                  <div className="w-full bg-pearl-200 h-1.5 rounded-full overflow-hidden">
+                    <div
+                      className="bg-metallic-pink h-full transition-all duration-300 rounded-full"
+                      style={{ width: `${collectionProgress}%` }}
+                    />
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Camera Error Banner */}
-            {cameraError && (
+            {/* Error Notification Banner if camera permission blocked */}
+            {cameraErrorType && (
               <div className="mt-4">
                 <ErrorBanner
-                  title="Camera Notice"
-                  message={cameraError}
+                  title={
+                    cameraErrorType === "permission"
+                      ? "Camera Permission Denied"
+                      : "Camera Device Not Found"
+                  }
+                  message={
+                    cameraErrorType === "permission"
+                      ? "Your browser denied camera access. You can upload a photo or test with our sample face image below."
+                      : "No active webcam was detected. You can upload a face photo or test with our sample image below."
+                  }
                   onRetry={startCamera}
                 />
               </div>
             )}
 
-            {/* Camera Controls & Presets Bar */}
+            {/* Hidden File Input for Real Photo Upload */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={handleFileUpload}
+            />
+
+            {/* Action Bar: Switch mode, upload photo, sample image */}
             <div className="mt-4 pt-4 border-t border-pink-100 flex flex-wrap items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-2">
                 {cameraActive ? (
@@ -460,40 +697,55 @@ export default function AnalyzePage() {
                     Activate Camera
                   </button>
                 )}
+
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  className="btn-outline-metallic py-1.5 px-3.5 text-xs text-charcoal-700 hover:text-metallic-700"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Upload Photo</span>
+                </button>
+
+                <button
+                  onClick={loadSamplePhoto}
+                  className="px-3 py-1.5 rounded-full bg-pearl-100 hover:bg-pink-100 text-[11px] font-medium text-metallic-700 border border-pink-200"
+                >
+                  Test Sample Image
+                </button>
               </div>
 
-              {/* Instant Test Presets (allows immediate test of every shape without webcam!) */}
+              {/* Instant Test Presets */}
               <div className="flex items-center gap-1.5 overflow-x-auto py-1">
                 <span className="text-[10px] font-bold uppercase text-charcoal-400 mr-1">
-                  Test Presets:
+                  Presets:
                 </span>
                 <button
                   onClick={() => loadPreset("hooded", 2.0, 0.31, 0.72)}
-                  className="px-2.5 py-1 rounded-lg bg-pearl-100 hover:bg-pink-100 text-[11px] font-medium text-charcoal-700"
+                  className="px-2 py-1 rounded-lg bg-pearl-100 hover:bg-pink-100 text-[11px] font-medium text-charcoal-700"
                 >
                   Hooded
                 </button>
                 <button
                   onClick={() => loadPreset("almond", 3.8, 0.36, 0.42)}
-                  className="px-2.5 py-1 rounded-lg bg-pearl-100 hover:bg-pink-100 text-[11px] font-medium text-charcoal-700"
+                  className="px-2 py-1 rounded-lg bg-pearl-100 hover:bg-pink-100 text-[11px] font-medium text-charcoal-700"
                 >
                   Almond
                 </button>
                 <button
                   onClick={() => loadPreset("monolid", 1.5, 0.28, 0.15)}
-                  className="px-2.5 py-1 rounded-lg bg-pearl-100 hover:bg-pink-100 text-[11px] font-medium text-charcoal-700"
+                  className="px-2 py-1 rounded-lg bg-pearl-100 hover:bg-pink-100 text-[11px] font-medium text-charcoal-700"
                 >
                   Monolid
                 </button>
                 <button
                   onClick={() => loadPreset("downturned", -4.2, 0.34, 0.50)}
-                  className="px-2.5 py-1 rounded-lg bg-pearl-100 hover:bg-pink-100 text-[11px] font-medium text-charcoal-700"
+                  className="px-2 py-1 rounded-lg bg-pearl-100 hover:bg-pink-100 text-[11px] font-medium text-charcoal-700"
                 >
                   Downturned
                 </button>
                 <button
                   onClick={() => loadPreset("upturned", 7.5, 0.35, 0.45)}
-                  className="px-2.5 py-1 rounded-lg bg-pearl-100 hover:bg-pink-100 text-[11px] font-medium text-charcoal-700"
+                  className="px-2 py-1 rounded-lg bg-pearl-100 hover:bg-pink-100 text-[11px] font-medium text-charcoal-700"
                 >
                   Upturned
                 </button>
@@ -574,11 +826,11 @@ export default function AnalyzePage() {
                 <div className="space-y-1">
                   <span className="text-xs font-semibold text-charcoal flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-metallic-500" />
-                    <span>Opt-in for NVIDIA Nemotron Vision Second Opinion</span>
+                    <span>Opt-in for NVIDIA Nemotron Second Opinion (nvidia/nemotron-3.5-bolt-e4b)</span>
                   </span>
                   <p className="text-[11px] text-charcoal-600 leading-relaxed">
-                    When checked, a strictly cropped 128px eye patch is sent to our secure server API route 
-                    (https://integrate.api.nvidia.com) to suggest finish nuances. 
+                    When checked, an ephemeral request is dispatched to our server endpoint 
+                    (https://integrate.api.nvidia.com) for finish nuances. 
                     <strong> Never overrides primary MediaPipe geometry. 8s timeout fallback. Nothing stored.</strong>
                   </p>
                 </div>
@@ -606,7 +858,7 @@ export default function AnalyzePage() {
           </div>
         </div>
 
-        {/* Right Column: Real-Time Results & Recommendation (5 Cols) */}
+        {/* Right Column: Results & Recommendation (5 Cols) */}
         <div className="lg:col-span-5 space-y-6">
           {result ? (
             <div className="space-y-6 animate-fadeIn">
@@ -634,16 +886,13 @@ export default function AnalyzePage() {
                 {/* SVG Visual Stroke Preview */}
                 <div className="p-4 rounded-xl bg-pearl-100 border border-pink-200/80 mb-4 flex flex-col items-center justify-center">
                   <svg className="w-56 h-24 text-metallic-500" viewBox="0 0 200 80" fill="none">
-                    {/* Natural eye outline */}
                     <path
                       d="M 20,50 Q 100,20 180,50 Q 100,75 20,50 Z"
                       stroke="#E8A1BF"
                       strokeWidth="2"
                       strokeDasharray="4 2"
                     />
-                    {/* Iris */}
                     <circle cx="100" cy="50" r="18" stroke="#D4789F" strokeWidth="1.5" fill="#FFF7FA" />
-                    {/* Recommended liner path */}
                     <path
                       d={result.primaryStyle.svgPathData}
                       fill="#C45885"
@@ -654,6 +903,38 @@ export default function AnalyzePage() {
                     Wing Angle: {result.primaryStyle.wingAngleDegrees}° • Thickness: {result.primaryStyle.thickness}
                   </span>
                 </div>
+
+                {/* Monk Skin Tone & Undertone Analysis Box */}
+                {detailedSkin && (
+                  <div className="p-3.5 rounded-xl bg-pearl-50 border border-pink-200/80 mb-4 space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-charcoal">
+                        Monk Skin Tone Scale (CIEDE2000):
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-black/20"
+                          style={{ backgroundColor: detailedSkin.monkMatch.hex }}
+                        />
+                        <span className="font-bold text-charcoal font-mono">
+                          {detailedSkin.monkMatch.label}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] text-charcoal-500 font-mono">
+                      <span>CIELAB: L*={detailedSkin.lab.L} a*={detailedSkin.lab.a} b*={detailedSkin.lab.b}</span>
+                      <span>Hue: {detailedSkin.undertoneResult.hueAngleDegrees}°</span>
+                    </div>
+
+                    <div className="text-[11px] text-charcoal-600 bg-white p-2 rounded-lg border border-pink-100">
+                      <strong>Undertone: </strong>
+                      <span className="capitalize font-semibold text-metallic-600">
+                        {detailedSkin.undertoneResult.undertone}
+                      </span> — {detailedSkin.undertoneResult.explanation}
+                    </div>
+                  </div>
+                )}
 
                 {/* Step-by-Step Technique */}
                 <div className="space-y-2 mb-4">
@@ -699,7 +980,7 @@ export default function AnalyzePage() {
                     <div className="flex items-center justify-between text-charcoal font-semibold text-[11px]">
                       <span className="flex items-center gap-1.5 text-metallic-600">
                         <Sparkles className="w-3.5 h-3.5" />
-                        <span>NVIDIA Nemotron 2nd Opinion</span>
+                        <span>NVIDIA Nemotron 2nd Opinion ({result.nemotronOpinion.model})</span>
                       </span>
                       <span className="text-[10px] font-mono text-charcoal-500">
                         {result.nemotronOpinion.latencyMs}ms
@@ -792,10 +1073,16 @@ export default function AnalyzePage() {
                 Recommendations Awaiting Analysis
               </h3>
               <p className="text-xs text-charcoal-600 leading-relaxed max-w-sm mx-auto">
-                Turn on your camera or choose a quick preset on the left, then click 
-                <strong> &quot;Generate Recommended Liner Look&quot;</strong> to view your geometric stroke.
+                Turn on your camera, click <strong>&quot;Test Sample Image&quot;</strong>, or choose a quick preset on the left, then click 
+                <strong> &quot;Generate Recommended Liner Look&quot;</strong>.
               </p>
               <div className="pt-2">
+                <button
+                  onClick={loadSamplePhoto}
+                  className="btn-metallic text-xs py-2 px-5 mr-2"
+                >
+                  Load Sample Photo
+                </button>
                 <button
                   onClick={handleAnalyze}
                   className="btn-outline-metallic text-xs py-2 px-5"
