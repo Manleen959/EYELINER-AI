@@ -64,7 +64,7 @@ export async function POST(req: NextRequest) {
 
     // 3. Environment configuration
     const apiKey = process.env.NVIDIA_API_KEY;
-    const model = process.env.NEMOTRON_MODEL || "nvidia/nemotron-3.5-bolt-e4b";
+    const model = process.env.NEMOTRON_MODEL || "nvidia/nemotron-3.5-super-vl-120b-a12b";
 
     if (!apiKey) {
       return NextResponse.json(
@@ -118,7 +118,8 @@ Strict Instructions:
             },
           ],
           temperature: 0.1,
-          max_tokens: 256,
+          max_tokens: 200,
+          reasoning_effort: "none",
         }),
         signal: controller.signal,
       });
@@ -134,7 +135,10 @@ Strict Instructions:
       }
 
       const resJson = await response.json();
-      nemotronRawText = resJson?.choices?.[0]?.message?.content || "";
+      nemotronRawText =
+        resJson?.choices?.[0]?.message?.content ||
+        resJson?.choices?.[0]?.message?.reasoning_content ||
+        "";
     } catch (err: any) {
       clearTimeout(timeoutId);
       if (err.name === "AbortError") {
