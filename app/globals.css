@@ -1,0 +1,142 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: #FFFFFF;
+  --foreground: #2B2B33;
+  --pearl-surface: #FFF7FA;
+  --charcoal: #2B2B33;
+}
+
+@layer base {
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow-x: hidden;
+    min-height: 100vh;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-playfair), Georgia, serif;
+    letter-spacing: -0.015em;
+  }
+}
+
+@layer components {
+  /* Metallic Pink Gradient Text */
+  .metallic-gradient-text {
+    background: linear-gradient(135deg, #C45885 0%, #D4789F 35%, #B34875 70%, #D4789F 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  /* Metallic Pink Gradient Background */
+  .bg-metallic-pink {
+    background: linear-gradient(135deg, #F7C6D9 0%, #E8A1BF 35%, #D4789F 70%, #F4D2E1 100%);
+  }
+
+  /* Pearl & Metallic Button */
+  .btn-metallic {
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(135deg, #E8A1BF 0%, #D4789F 50%, #C45885 100%);
+    color: #FFFFFF;
+    font-weight: 600;
+    padding: 0.75rem 1.75rem;
+    border-radius: 9999px;
+    box-shadow: 0 4px 15px -2px rgba(212, 120, 159, 0.45);
+    transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+  }
+
+  .btn-metallic:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 24px -2px rgba(212, 120, 159, 0.6);
+    filter: brightness(1.05);
+  }
+
+  .btn-metallic:active {
+    transform: translateY(0);
+  }
+
+  /* Button Sheen Overlay */
+  .btn-metallic::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -100%;
+    width: 60%;
+    height: 100%;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgba(255, 255, 255, 0.45),
+      transparent
+    );
+    transition: none;
+  }
+
+  .btn-metallic:hover::after {
+    left: 150%;
+    transition: left 0.75s ease-in-out;
+  }
+
+  /* Secondary Outline Button */
+  .btn-outline-metallic {
+    background: #FFFFFF;
+    color: #2B2B33;
+    border: 1.5px solid #E8A1BF;
+    font-weight: 600;
+    padding: 0.75rem 1.75rem;
+    border-radius: 9999px;
+    transition: all 0.25s ease;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+  }
+
+  .btn-outline-metallic:hover {
+    background: #FFF7FA;
+    border-color: #D4789F;
+    color: #B34875;
+    box-shadow: 0 4px 12px -2px rgba(232, 161, 191, 0.3);
+  }
+
+  /* Subtle Glass Card */
+  .glass-card {
+    background: rgba(255, 247, 250, 0.85);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(247, 198, 217, 0.6);
+    border-radius: 1rem;
+    box-shadow: 0 10px 30px -10px rgba(212, 120, 159, 0.12), 0 4px 6px -4px rgba(43, 43, 51, 0.03);
+    transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+  }
+
+  .glass-card:hover {
+    box-shadow: 0 16px 36px -8px rgba(212, 120, 159, 0.2), 0 6px 12px -4px rgba(43, 43, 51, 0.04);
+    border-color: rgba(232, 161, 191, 0.9);
+  }
+
+  /* Metallic Border Pill Badge */
+  .metallic-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.375rem 0.875rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    border-radius: 9999px;
+    background: #FFF7FA;
+    border: 1px solid rgba(232, 161, 191, 0.8);
+    color: #B34875;
+  }
+}
