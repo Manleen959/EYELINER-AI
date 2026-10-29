@@ -1,0 +1,22 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+
+      match /analyses/{analysisId} {
+        allow read, delete: if request.auth != null && request.auth.uid == userId;
+        allow create, update: if request.auth != null 
+          && request.auth.uid == userId
+          && request.resource.data.mstLevel is int 
+          && request.resource.data.mstLevel >= 1 
+          && request.resource.data.mstLevel <= 10
+          && request.resource.data.undertone is string
+          && request.resource.data.eyeShape is string
+          && request.resource.data.createdAt is string
+          && request.resource.data.recommendation is map
+          && request.resource.data.nemotronUsed is bool;
+      }
+    }
+  }
+}
