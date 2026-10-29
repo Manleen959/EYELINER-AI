@@ -1,0 +1,89 @@
+{
+  "rules": [
+    {
+      "id": "RULE_SENSITIVITY_CONTACTS",
+      "condition": "sensitiveEyes == true OR contactLenses == true",
+      "output": {
+        "safetyRating": "High",
+        "recommendedTypes": ["soft pencil", "gel"],
+        "avoidFeatures": ["glitter", "chunky metallic particles", "fragrance"],
+        "safetyNote": "Formulated for sensitive ocular mucosa: ophthalmologist-tested soft pencil or gel recommended; avoid loose micro-glitter to prevent corneal abrasion."
+      },
+      "rationale": "Micro-glitter particles can migrate into the tear film and become trapped under contact lenses or irritate sensitive conjunctiva.",
+      "source": "NEEDS EXPERT REVIEW"
+    },
+    {
+      "id": "RULE_CLIMATE_LONGWEAR",
+      "condition": "hotHumidClimate == true OR longWear == true",
+      "output": {
+        "smudgeResistance": "High",
+        "hardnessBand": "medium-firm",
+        "recommendedTypes": ["waterproof liquid", "film-forming gel"]
+      },
+      "rationale": "High ambient humidity and sebum production dissolve wax-based pencils; polymer film formers resist moisture and oil.",
+      "source": "NEEDS EXPERT REVIEW"
+    },
+    {
+      "id": "RULE_HOODED_MONOLID_FORMULA",
+      "condition": "eyeShape in ['hooded', 'monolid']",
+      "output": {
+        "smudgeResistance": "High",
+        "recommendedTypes": ["gel", "liquid"],
+        "applicationNote": "Rapid set time is required to prevent transfer onto the overarching upper eyelid fold."
+      },
+      "rationale": "Dermatochalasis and eyelid fold friction cause frequent transfer on non-waterproof formulas.",
+      "source": "NEEDS EXPERT REVIEW"
+    },
+    {
+      "id": "RULE_BEGINNER_FORMULA",
+      "condition": "skillLevel == 'beginner'",
+      "output": {
+        "recommendedTypes": ["soft pencil", "kajal"],
+        "hardnessBand": "soft",
+        "applicationNote": "Soft pencils and kajal glide effortlessly with forgiving, blendable lines."
+      },
+      "rationale": "Liquid pens require steady micro-motor control; soft pencils allow easy correction and smudging.",
+      "source": "NEEDS EXPERT REVIEW"
+    },
+    {
+      "id": "RULE_FAIR_COOL_SHADES",
+      "condition": "mstLevel <= 3 AND undertone == 'cool'",
+      "output": {
+        "recommendedColors": [
+          { "name": "Deep Slate Grey", "hex": "#4A4E54", "rationale": "Soft definition that prevents harsh contrast against pale cool undertones" },
+          { "name": "Soft Espresso Brown", "hex": "#3E2723", "rationale": "Natural warm-cool balance for subtle daylight definition" },
+          { "name": "Midnight Charcoal", "hex": "#2B2B33", "rationale": "Refined evening intensity without overwhelming cool lightness" }
+        ]
+      },
+      "rationale": "Jet black can appear harsh and draining on fair cool skin, whereas charcoal and deep slate provide elegant contrast.",
+      "source": "NEEDS EXPERT REVIEW"
+    },
+    {
+      "id": "RULE_DEEP_TONE_SHADES",
+      "condition": "mstLevel >= 7",
+      "output": {
+        "recommendedColors": [
+          { "name": "Obsidian Jet Black", "hex": "#0D0D0D", "rationale": "Rich carbon saturation providing clear ocular boundary" },
+          { "name": "Midnight Plum Velvet", "hex": "#4A154B", "rationale": "Jewel-toned contrast that harmonizes with deep melanin richness" },
+          { "name": "Deep Royal Navy", "hex": "#1B263B", "rationale": "Jewel sapphire pop that brightens the sclera" },
+          { "name": "Metallic Bronze Gold", "hex": "#8C6239", "rationale": "Gleaming warm metallic accent that radiates on deep skin" }
+        ]
+      },
+      "rationale": "Deep Monk Skin Tones (MST 7-10) have rich melanin depth that highlights saturated jewel tones and high-contrast carbon black.",
+      "source": "NEEDS EXPERT REVIEW"
+    },
+    {
+      "id": "RULE_MEDIUM_WARM_SHADES",
+      "condition": "mstLevel in [4, 5, 6] AND undertone == 'warm'",
+      "output": {
+        "recommendedColors": [
+          { "name": "Rich Roasted Espresso", "hex": "#3D2B1F", "rationale": "Rich golden-brown harmony with warm golden skin tones" },
+          { "name": "Polished Copper Amber", "hex": "#8C6239", "rationale": "Warm metallic sparkle highlighting brown or hazel irises" },
+          { "name": "Forest Emerald Glaze", "hex": "#1B4332", "rationale": "Earth-toned jewel contrast that elevates warm undertones" }
+        ]
+      },
+      "rationale": "Warm golden undertones harmonize naturally with bronze, espresso, and copper pigments.",
+      "source": "NEEDS EXPERT REVIEW"
+    }
+  ]
+}

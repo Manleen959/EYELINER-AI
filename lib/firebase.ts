@@ -3,15 +3,14 @@ import { getAuth, signInAnonymously, User } from "firebase/auth";
 import {
   getFirestore,
   collection,
-  addDoc,
+  doc,
+  setDoc,
   getDocs,
+  deleteDoc,
   query,
-  where,
   orderBy,
   limit,
-  serverTimestamp,
 } from "firebase/firestore";
-import { FusedRecommendation } from "./fusion";
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -22,14 +21,12 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
-// Check if credentials exist
 const isFirebaseConfigured = Boolean(
   firebaseConfig.apiKey &&
   firebaseConfig.projectId &&
   !firebaseConfig.apiKey.includes("your_firebase")
 );
 
-// Lazy initialization
 export function getFirebaseApp() {
   if (!isFirebaseConfigured) return null;
   return getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
@@ -46,7 +43,7 @@ export function getFirebaseDb() {
 }
 
 /**
- * Sign in anonymously or fallback to a persistent local anonymous ID
+ * Sign in anonymously on first visit or fallback to persistent local anonymous ID
  */
 export async function getOrCreateAnonymousUser(): Promise<{ uid: string; isRemote: boolean }> {
   const auth = getFirebaseAuth();
@@ -63,7 +60,6 @@ export async function getOrCreateAnonymousUser(): Promise<{ uid: string; isRemot
     }
   }
 
-  // Client-side fallback anonymous user ID
   if (typeof window !== "undefined") {
     let localUid = localStorage.getItem("eyeliner_anon_uid");
     if (!localUid) {
@@ -76,87 +72,74 @@ export async function getOrCreateAnonymousUser(): Promise<{ uid: string; isRemot
   return { uid: "server_anon", isRemote: false };
 }
 
-export interface StoredLook {
-  id?: string;
-  userId: string;
-  timestamp: any;
-  eyeShape: string;
-  primaryStyle: string;
-  wingAngle: number;
-  confidence: number;
+export interface AnalysisRecord {
+  id: string;
+  createdAt: string;
+  mstLevel: number;
   undertone: string;
-  colors: string[];
-  hasNemotronOpinion: boolean;
-  notes?: string;
+  eyeShape: string;
+  confidences: {
+    mst: number;
+    eyeShape: number;
+  };
+  questionnaire: Record<string, any>;
+  recommendation: {
+    styleName: string;
+    primaryColor: string;
+    formulaType: string;
+    smudgeResistance: string;
+  };
+  tryOnStyle: string;
+  tryOnColor: string;
+  nemotronUsed: boolean;
+  agreement: boolean | null;
+  appVersion: string;
 }
 
 /**
- * Persists a look to Firestore or local storage
+ * Persists an analysis to users/{uid}/analyses/{id} without any photo data
  */
 export async function saveLookToVault(
   userId: string,
-  result: FusedRecommendation,
-  notes?: string
+  record: AnalysisRecord
 ): Promise<{ success: boolean; id: string; storageType: "firestore" | "local" }> {
   const db = getFirebaseDb();
 
-  const lookData: StoredLook = {
-    userId,
-    timestamp: serverTimestamp(),
-    eyeShape: result.eyeShape.shape,
-    primaryStyle: result.primaryStyle.name,
-    wingAngle: result.primaryStyle.wingAngleDegrees,
-    confidence: result.overallConfidence,
-    undertone: result.undertone.undertone,
-    colors: result.recommendedColors.map((c) => c.name),
-    hasNemotronOpinion: Boolean(result.hasSecondOpinion),
-    notes: notes || "Analyzed with EyeLiner AI",
-  };
-
   if (db) {
     try {
-      const docRef = await addDoc(collection(db, "saved_looks"), lookData);
-      return { success: true, id: docRef.id, storageType: "firestore" };
+      const docRef = doc(db, "users", userId, "analyses", record.id);
+      await setDoc(docRef, record);
+      return { success: true, id: record.id, storageType: "firestore" };
     } catch (e) {
       console.warn("Error adding look to Firestore, caching to localStorage:", e);
     }
   }
 
-  // Local storage fallback
   if (typeof window !== "undefined") {
     const existing = JSON.parse(localStorage.getItem("eyeliner_saved_looks") || "[]");
-    const localId = "look_" + Date.now();
-    const item = {
-      ...lookData,
-      id: localId,
-      timestamp: new Date().toISOString(),
-    };
-    existing.unshift(item);
+    existing.unshift(record);
     localStorage.setItem("eyeliner_saved_looks", JSON.stringify(existing.slice(0, 50)));
-    return { success: true, id: localId, storageType: "local" };
+    return { success: true, id: record.id, storageType: "local" };
   }
 
   return { success: false, id: "", storageType: "local" };
 }
 
 /**
- * Fetches user look history
+ * Fetches user analysis history from users/{uid}/analyses
  */
-export async function getLookHistory(userId: string): Promise<StoredLook[]> {
+export async function getLookHistory(userId: string): Promise<AnalysisRecord[]> {
   const db = getFirebaseDb();
 
   if (db) {
     try {
-      const q = query(
-        collection(db, "saved_looks"),
-        where("userId", "==", userId),
-        orderBy("timestamp", "desc"),
-        limit(20)
-      );
+      const analysesCol = collection(db, "users", userId, "analyses");
+      const q = query(analysesCol, orderBy("createdAt", "desc"), limit(25));
       const snapshot = await getDocs(q);
-      const docs: StoredLook[] = [];
-      snapshot.forEach((doc) => {
-        docs.push({ id: doc.id, ...(doc.data() as StoredLook) });
+      const docs: AnalysisRecord[] = [];
+      snapshot.forEach((d) => {
+        const data = d.data() as AnalysisRecord;
+        docs.push({ ...data, id: d.id });
       });
       if (docs.length > 0) return docs;
     } catch (e) {
@@ -164,11 +147,34 @@ export async function getLookHistory(userId: string): Promise<StoredLook[]> {
     }
   }
 
-  // Fallback to localStorage
   if (typeof window !== "undefined") {
     const localData = JSON.parse(localStorage.getItem("eyeliner_saved_looks") || "[]");
     return localData;
   }
 
   return [];
+}
+
+/**
+ * Deletes all analysis records for the user ("Delete all my data")
+ */
+export async function deleteAllUserData(userId: string): Promise<boolean> {
+  const db = getFirebaseDb();
+
+  if (db) {
+    try {
+      const analysesCol = collection(db, "users", userId, "analyses");
+      const snapshot = await getDocs(analysesCol);
+      const deletePromises = snapshot.docs.map((docSnap) => deleteDoc(docSnap.ref));
+      await Promise.all(deletePromises);
+    } catch (err) {
+      console.warn("Error deleting Firestore records:", err);
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    localStorage.removeItem("eyeliner_saved_looks");
+  }
+
+  return true;
 }

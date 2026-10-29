@@ -1,9 +1,10 @@
+/* eslint-disable @next/next/no-img-element */
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import {
-  Camera,
   Upload,
   RefreshCw,
   Sparkles,
@@ -12,19 +13,16 @@ import {
   ChevronDown,
   Check,
   Bookmark,
-  Share2,
   Info,
   Sliders,
-  SlidersHorizontal,
   Eye,
-  Layers,
-  HelpCircle,
   CheckCircle2,
   XCircle,
   FileImage,
   Lock,
+  ArrowRight,
 } from "lucide-react";
-import { EyeShapeType, UndertoneType, EYE_SHAPES_DATA, STYLES_CATALOG } from "@/data/styles";
+import { EyeShapeType, UndertoneType, EYE_SHAPES_DATA } from "@/data/styles";
 import {
   GeometricMetrics,
   EyeShapeClassification,
@@ -35,1073 +33,891 @@ import {
 import {
   DetailedSkinAnalysis,
   analyzeSkinPixels,
-  classifyUndertoneFromRGB,
   MonkSkinToneMatch,
   UndertoneResult,
 } from "@/lib/color";
 import { generateRecommendation, RecommendationResult, UserPreferences } from "@/lib/recommend";
-import { fusePredictions, FusedRecommendation } from "@/lib/fusion";
 import {
   getFaceLandmarker,
-  cropEyeRegion,
   evaluateQualityGate,
   extractSkinPatches,
-  VisionFrameCollector,
   QualityGateResult,
-  VisionAnalysisResult,
-  VisionFrameData,
 } from "@/lib/vision";
 import { getOrCreateAnonymousUser, saveLookToVault } from "@/lib/firebase";
 import ErrorBanner from "@/components/ErrorBanner";
-import { CameraSkeleton } from "@/components/LoadingSkeleton";
+import { UploadSkeleton } from "@/components/LoadingSkeleton";
 
 export default function AnalyzePage() {
-  // Video & Canvas refs
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const imageElementRef = useRef<HTMLImageElement | null>(null);
 
-  // Mode: "camera" | "upload"
-  const [inputMode, setInputMode] = useState<"camera" | "upload">("camera");
-  const [uploadedImageSrc, setUploadedImageSrc] = useState<string | null>(null);
+  // Upload & Image state
+  const [imageSrc, setImageSrc] = useState<string | null>(null);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [generalError, setGeneralError] = useState<string | null>(null);
 
-  // Camera & Stream state
-  const [cameraActive, setCameraActive] = useState(false);
-  const [cameraLoading, setCameraLoading] = useState(false);
-  const [cameraErrorType, setCameraErrorType] = useState<"permission" | "device" | "other" | null>(null);
-  const [showPermissionModal, setShowPermissionModal] = useState(false);
-
-  // Quality Gate & Frame Collection state
-  const frameCollectorRef = useRef<VisionFrameCollector>(new VisionFrameCollector());
+  // Vision Results
+  const [landmarks, setLandmarks] = useState<NormalizedLandmark[] | null>(null);
   const [qualityGate, setQualityGate] = useState<QualityGateResult | null>(null);
-  const [framesCollected, setFramesCollected] = useState(0);
-  const [collectionProgress, setCollectionProgress] = useState(0);
+  const [metrics, setMetrics] = useState<GeometricMetrics | null>(null);
+  const [skinAnalysis, setSkinAnalysis] = useState<DetailedSkinAnalysis | null>(null);
+  const [eyeShapeClassification, setEyeShapeClassification] = useState<EyeShapeClassification | null>(null);
 
   // Questionnaire Preferences
   const [preferences, setPreferences] = useState<UserPreferences>({
-    skillLevel: "intermediate",
-    desiredFinish: "liquid-sharp",
+    skillLevel: "beginner",
+    desiredFinish: "matte",
     occasion: "everyday",
+    sensitiveEyes: false,
+    contactLenses: false,
+    hotHumidClimate: false,
+    longWear: false,
   });
-
-  // Nemotron Opt-in Consent
-  const [nemotronConsent, setNemotronConsent] = useState(false);
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [nemotronStatus, setNemotronStatus] = useState<string | null>(null);
-
-  // Current Metrics & Vision Result
-  const [liveMetrics, setLiveMetrics] = useState<GeometricMetrics>({
-    canthalTiltDegrees: 3.2,
-    palpebralApertureRatio: 0.35,
-    creaseOcclusionRatio: 0.68,
-    interpupillaryDistance: 0.22,
-    confidence: 0.92,
-  });
-  const [detailedSkin, setDetailedSkin] = useState<DetailedSkinAnalysis | null>(null);
-
-  // Final Fused Result
-  const [result, setResult] = useState<FusedRecommendation | null>(null);
-  const [saveStatus, setSaveStatus] = useState<string | null>(null);
 
   // Manual Override State
-  const [isOverrideOpen, setIsOverrideOpen] = useState(false);
-  const [overrideShape, setOverrideShape] = useState<EyeShapeType | "">("");
-  const [overrideUndertone, setOverrideUndertone] = useState<UndertoneType | "">("");
+  const [manualShape, setManualShape] = useState<EyeShapeType | "">("");
+  const [manualUndertone, setManualUndertone] = useState<UndertoneType | "">("");
+  const [showOverridePanel, setShowOverridePanel] = useState(false);
 
-  // Tracking loop refs
-  const lastLandmarksRef = useRef<NormalizedLandmark[] | null>(null);
-  const animationFrameIdRef = useRef<number | null>(null);
+  // Nemotron Opt-in Second Opinion
+  const [nemotronConsent, setNemotronConsent] = useState(false);
+  const [nemotronLoading, setNemotronLoading] = useState(false);
+  const [nemotronResult, setNemotronResult] = useState<{
+    mstLevel: number;
+    undertone: UndertoneType;
+    eyeShape: EyeShapeType;
+    confidence: number;
+  } | null>(null);
+  const [nemotronError, setNemotronError] = useState<string | null>(null);
 
-  // Initialize Camera with detailed error diagnostics
-  const startCamera = async () => {
-    setCameraLoading(true);
-    setCameraErrorType(null);
-    setInputMode("camera");
-    setUploadedImageSrc(null);
-    frameCollectorRef.current.reset();
-    setFramesCollected(0);
-    setCollectionProgress(0);
+  // Final recommendation & Firestore Save
+  const [recommendation, setRecommendation] = useState<RecommendationResult | null>(null);
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
 
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          width: { ideal: 640 },
-          height: { ideal: 480 },
-          facingMode: "user",
-        },
-        audio: false,
-      });
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.onloadedmetadata = () => {
-          videoRef.current?.play();
-          setCameraActive(true);
-          setCameraLoading(false);
-          startTrackingLoop();
-        };
-      }
-    } catch (err: any) {
-      console.warn("Camera access error:", err);
-      setCameraLoading(false);
-      setCameraActive(false);
-
-      if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
-        setCameraErrorType("permission");
-        setShowPermissionModal(true);
-      } else if (err.name === "NotFoundError" || err.name === "DevicesNotFoundError") {
-        setCameraErrorType("device");
-      } else {
-        setCameraErrorType("other");
-      }
-    }
-  };
-
-  const stopCamera = () => {
-    if (videoRef.current && videoRef.current.srcObject) {
-      const stream = videoRef.current.srcObject as MediaStream;
-      stream.getTracks().forEach((track) => track.stop());
-      videoRef.current.srcObject = null;
-    }
-    if (animationFrameIdRef.current) {
-      cancelAnimationFrame(animationFrameIdRef.current);
-    }
-    setCameraActive(false);
-  };
-
-  // Continuous Landmark Tracking & Quality Gate Loop
-  const startTrackingLoop = async () => {
-    const landmarker = await getFaceLandmarker();
-    let lastVideoTime = -1;
-
-    const processFrame = () => {
-      if (videoRef.current && videoRef.current.readyState >= 2 && landmarker && canvasRef.current) {
-        const video = videoRef.current;
-        if (video.currentTime !== lastVideoTime) {
-          lastVideoTime = video.currentTime;
-          const canvas = canvasRef.current;
-          const ctx = canvas.getContext("2d", { willReadFrequently: true });
-
-          if (ctx) {
-            // Draw video frame to canvas
-            ctx.save();
-            ctx.scale(-1, 1);
-            ctx.drawImage(video, -canvas.width, 0, canvas.width, canvas.height);
-            ctx.restore();
-
-            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            const detections = landmarker.detectForVideo(video, performance.now());
-            const faces = detections.faceLandmarks || [];
-            const primaryLandmarks = faces[0];
-
-            // 1. Evaluate Quality Gate
-            const qResult = evaluateQualityGate(faces.length, primaryLandmarks, imageData);
-            setQualityGate(qResult);
-
-            if (primaryLandmarks && qResult.passed) {
-              lastLandmarksRef.current = primaryLandmarks;
-
-              // Calculate geometric metrics
-              const metrics = extractMetricsFromLandmarks(primaryLandmarks);
-              setLiveMetrics(metrics);
-
-              // 3. Extract skin patches (forehead, cheeks)
-              const skinPixels = extractSkinPatches(ctx, primaryLandmarks);
-
-              // 2. Collect into 20 good frames collector
-              const frameData: VisionFrameData = {
-                landmarks: primaryLandmarks,
-                geometricMetrics: metrics,
-                skinPixels,
-                quality: qResult,
-                timestamp: Date.now(),
-              };
-
-              frameCollectorRef.current.addFrame(frameData);
-              const count = frameCollectorRef.current.getCount();
-              setFramesCollected(count);
-              setCollectionProgress(frameCollectorRef.current.getProgress());
-
-              // When 20 frames are gathered, compute median result
-              if (frameCollectorRef.current.isComplete()) {
-                const aggregated = frameCollectorRef.current.computeAggregatedResult(qResult);
-                setLiveMetrics(aggregated.medianMetrics);
-                setDetailedSkin(aggregated.skinAnalysis);
-              }
-
-              // Draw subtle landmark overlay dots on canvas
-              ctx.fillStyle = "rgba(232, 161, 191, 0.85)";
-              const eyeIndices = [33, 133, 159, 145, 263, 362, 386, 374, 27, 257];
-              eyeIndices.forEach((idx) => {
-                const pt = primaryLandmarks[idx];
-                if (pt) {
-                  // Invert x because video is flipped
-                  const x = (1 - pt.x) * canvas.width;
-                  const y = pt.y * canvas.height;
-                  ctx.beginPath();
-                  ctx.arc(x, y, 2.5, 0, 2 * Math.PI);
-                  ctx.fill();
-                }
-              });
-            }
-          }
-        }
-      }
-      animationFrameIdRef.current = requestAnimationFrame(processFrame);
-    };
-
-    processFrame();
-  };
-
-  // Image Upload / Sample Photo Analyzer
-  const analyzeStaticImage = async (imgElement: HTMLImageElement) => {
-    stopCamera();
-    setInputMode("upload");
-    const landmarker = await getFaceLandmarker();
-    if (!canvasRef.current || !landmarker) return;
-
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return;
-
-    canvas.width = imgElement.naturalWidth || 640;
-    canvas.height = imgElement.naturalHeight || 640;
-    ctx.drawImage(imgElement, 0, 0, canvas.width, canvas.height);
-
-    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const detections = landmarker.detect(imgElement);
-    const faces = detections.faceLandmarks || [];
-    const primaryLandmarks = faces[0];
-
-    const qResult = evaluateQualityGate(faces.length, primaryLandmarks, imageData);
-    setQualityGate(qResult);
-
-    if (primaryLandmarks) {
-      lastLandmarksRef.current = primaryLandmarks;
-      const metrics = extractMetricsFromLandmarks(primaryLandmarks);
-      setLiveMetrics(metrics);
-
-      // Extract skin patches & analyze Monk Skin Tone + Undertone
-      const skinPixels = extractSkinPatches(ctx, primaryLandmarks);
-      const skinAnalysis = analyzeSkinPixels(skinPixels);
-      setDetailedSkin(skinAnalysis);
-
-      setFramesCollected(20);
-      setCollectionProgress(100);
-
-      // Draw landmarks
-      ctx.fillStyle = "rgba(232, 161, 191, 0.9)";
-      const eyeIndices = [33, 133, 159, 145, 263, 362, 386, 374, 27, 257];
-      eyeIndices.forEach((idx) => {
-        const pt = primaryLandmarks[idx];
-        if (pt) {
-          ctx.beginPath();
-          ctx.arc(pt.x * canvas.width, pt.y * canvas.height, 3.5, 0, 2 * Math.PI);
-          ctx.fill();
-        }
-      });
-    }
-  };
-
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const src = event.target?.result as string;
-        setUploadedImageSrc(src);
-        const img = document.createElement("img");
-        img.crossOrigin = "anonymous";
-        img.src = src;
-        img.onload = () => analyzeStaticImage(img);
-      };
-      reader.readAsDataURL(file);
-    }
-  };
-
-  const loadSamplePhoto = () => {
-    setUploadedImageSrc("/sample-face.jpg");
-    const img = document.createElement("img");
-    img.crossOrigin = "anonymous";
-    img.src = "/sample-face.jpg";
-    img.onload = () => analyzeStaticImage(img);
-  };
-
-  // Run Recommendation Pipeline
-  const handleAnalyze = async () => {
-    setIsAnalyzing(true);
-    setNemotronStatus(null);
-    setSaveStatus(null);
-
-    try {
-      // Step 1: MediaPipe Geometric Classification (authoritative)
-      const shapeClassification = classifyEyeShapeFromMetrics(liveMetrics);
-
-      // Step 2: Skin Undertone & Monk Tone from detailed analysis
-      let undertoneAnalysis;
-      if (detailedSkin) {
-        undertoneAnalysis = {
-          undertone: detailedSkin.undertoneResult.undertone,
-          confidence: Math.min(98, 70 + detailedSkin.monkMatch.confidenceMargin / 2),
-          sampledRGB: detailedSkin.whiteBalancedRGB,
-          recommendedColors: detailedSkin.recommendedColors,
-          explanation: detailedSkin.undertoneResult.explanation,
-          detailedAnalysis: detailedSkin,
-        };
-      } else {
-        undertoneAnalysis = classifyUndertoneFromRGB({ r: 220, g: 180, b: 165 });
-      }
-
-      // Step 3: Base Recommendation
-      const baseRec = generateRecommendation(shapeClassification, undertoneAnalysis, preferences);
-
-      // Step 4: Optional Nemotron Second Opinion
-      let nemotronOpinion = null;
-      if (nemotronConsent) {
-        setNemotronStatus("Consulting NVIDIA Nemotron vision (ephemeral 128px crop)...");
-        try {
-          let croppedCrop = "";
-          if (videoRef.current && lastLandmarksRef.current) {
-            croppedCrop = cropEyeRegion(videoRef.current, lastLandmarksRef.current) || "";
-          } else if (canvasRef.current && lastLandmarksRef.current) {
-            croppedCrop = cropEyeRegion(canvasRef.current, lastLandmarksRef.current) || "";
-          }
-
-          const response = await fetch("/api/nemotron", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              croppedEyeImageBase64: croppedCrop || undefined,
-              mediaPipeShape: shapeClassification.shape,
-              canthalTilt: liveMetrics.canthalTiltDegrees,
-              apertureRatio: liveMetrics.palpebralApertureRatio,
-              monkSkinScale: detailedSkin?.monkMatch.scale,
-              detectedUndertone: undertoneAnalysis.undertone,
-            }),
-          });
-
-          if (response.ok) {
-            nemotronOpinion = await response.json();
-            setNemotronStatus(`Nemotron second opinion received (${nemotronOpinion.latencyMs}ms).`);
-          } else {
-            setNemotronStatus("Nemotron unavailable; proceeded seamlessly on MediaPipe alone.");
-          }
-        } catch (e) {
-          console.warn("Nemotron request failed, using MediaPipe alone:", e);
-          setNemotronStatus("Nemotron timed out or offline. MediaPipe rules preserved.");
-        }
-      }
-
-      // Step 5: Fusion Layer
-      const fused = fusePredictions(baseRec, nemotronOpinion);
-      setResult(fused);
-    } catch (err: any) {
-      console.error("Analysis pipeline error:", err);
-    } finally {
-      setIsAnalyzing(false);
-    }
-  };
-
-  // User Manual Override Handler
-  const handleApplyOverride = () => {
-    if (!result) return;
-
-    let updatedShape = result.eyeShape;
-    let updatedUndertone = result.undertone;
-
-    if (overrideShape) {
-      updatedShape = {
-        ...result.eyeShape,
-        shape: overrideShape,
-        confidence: 99,
-        isLowConfidence: false,
-        explanation: `Manually verified as ${EYE_SHAPES_DATA[overrideShape].name} by user.`,
-      };
-    }
-
-    if (overrideUndertone) {
-      updatedUndertone = {
-        ...result.undertone,
-        undertone: overrideUndertone,
-        confidence: 99,
-        explanation: `Manually set to ${overrideUndertone} undertone by user.`,
-      };
-    }
-
-    const reGenerated = generateRecommendation(updatedShape, updatedUndertone, preferences);
-    const fusedOverride: FusedRecommendation = {
-      ...reGenerated,
-      nemotronOpinion: result.nemotronOpinion,
-      hasSecondOpinion: result.hasSecondOpinion,
-      overriddenByUser: true,
-      fusionSummary: "Recommendation calibrated with user's verified manual override.",
-    };
-
-    setResult(fusedOverride);
-    setIsOverrideOpen(false);
-  };
-
-  // Save to Look Vault
-  const handleSaveLook = async () => {
-    if (!result) return;
-    setSaveStatus("Saving look to Vault...");
-    try {
-      const user = await getOrCreateAnonymousUser();
-      const saveRes = await saveLookToVault(user.uid, result);
-      if (saveRes.success) {
-        setSaveStatus(
-          saveRes.storageType === "firestore"
-            ? "Look saved to Firestore Vault!"
-            : "Look saved locally to your Vault."
-        );
-      } else {
-        setSaveStatus("Unable to save at this moment.");
-      }
-    } catch (err) {
-      setSaveStatus("Saved to local offline cache.");
-    }
-  };
-
-  // Preset quick tester
-  const loadPreset = (presetShape: EyeShapeType, tilt: number, aperture: number, crease: number) => {
-    setLiveMetrics({
-      canthalTiltDegrees: tilt,
-      palpebralApertureRatio: aperture,
-      creaseOcclusionRatio: crease,
-      interpupillaryDistance: 0.22,
-      confidence: 0.94,
-    });
-    setQualityGate({
-      passed: true,
-      instruction: `Loaded ${EYE_SHAPES_DATA[presetShape].name} demonstration preset.`,
-      metrics: { blurVariance: 85, brightness: 120, yawDeg: 0, pitchDeg: 0, leftEAR: 0.28, rightEAR: 0.28, faceCount: 1 },
-    });
-    setFramesCollected(20);
-    setCollectionProgress(100);
-  };
-
+  // Load sample face on mount if none selected
   useEffect(() => {
-    return () => {
-      stopCamera();
-    };
+    const cachedImg = sessionStorage.getItem("eyeliner_uploaded_image");
+    if (cachedImg) {
+      loadImage(cachedImg);
+    } else {
+      loadImage("/sample-face.jpg");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Helper to load image and run MediaPipe analysis
+  const loadImage = (src: string) => {
+    setImageSrc(src);
+    sessionStorage.setItem("eyeliner_uploaded_image", src);
+    processImagePipeline(src);
+  };
+
+  // Image upload handler with EXIF rotation & downscale to 1280px
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) handleSelectedFile(file);
+  };
+
+  const handleSelectedFile = (file: File) => {
+    if (!file.type.match(/^image\/(jpeg|png|webp)$/)) {
+      setGeneralError("Please upload a valid JPG, PNG, or WebP photo.");
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setGeneralError("Photo exceeds 8MB size limit. Please upload a smaller image.");
+      return;
+    }
+
+    setGeneralError(null);
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const dataUrl = event.target?.result as string;
+      const img = new window.Image();
+      img.onload = () => {
+        const maxDim = 1280;
+        let width = img.width;
+        let height = img.height;
+        if (width > maxDim || height > maxDim) {
+          if (width > height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          const scaledDataUrl = canvas.toDataURL("image/jpeg", 0.92);
+          loadImage(scaledDataUrl);
+        } else {
+          loadImage(dataUrl);
+        }
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // Drag and drop handlers
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOver(true);
+  };
+  const handleDragLeave = () => setIsDragOver(false);
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) handleSelectedFile(file);
+  };
+
+  // MediaPipe Vision Pipeline
+  const processImagePipeline = async (src: string) => {
+    setIsProcessing(true);
+    setGeneralError(null);
+    setNemotronResult(null);
+    setNemotronError(null);
+    setSaveStatus("idle");
+
+    try {
+      const landmarker = await getFaceLandmarker("IMAGE");
+      if (!landmarker) {
+        throw new Error("Unable to load MediaPipe Vision WebAssembly model.");
+      }
+
+      const img = new window.Image();
+      img.crossOrigin = "anonymous";
+      img.src = src;
+
+      img.onload = async () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!ctx) return;
+
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+        // Run MediaPipe Landmark detection in IMAGE mode
+        const detection = landmarker.detect(img);
+        const faces = detection.faceLandmarks || [];
+        const primaryLandmarks = faces[0] as NormalizedLandmark[] | undefined;
+
+        // 1. Evaluate Quality Gate
+        const qGate = evaluateQualityGate(faces.length, primaryLandmarks, imageData);
+        setQualityGate(qGate);
+
+        if (!qGate.passed || !primaryLandmarks) {
+          setIsProcessing(false);
+          return;
+        }
+
+        setLandmarks(primaryLandmarks);
+        sessionStorage.setItem("eyeliner_landmarks", JSON.stringify(primaryLandmarks));
+
+        // 2. Compute Geometric Features & Classify Eye Shape
+        const geoMetrics = extractMetricsFromLandmarks(primaryLandmarks);
+        setMetrics(geoMetrics);
+        const shapeClass = classifyEyeShapeFromMetrics(geoMetrics);
+        setEyeShapeClassification(shapeClass);
+
+        // 3. Extract Skin Patches & Match Monk Skin Tone
+        const skinPixels = extractSkinPatches(ctx, primaryLandmarks);
+        const detailedSkin = analyzeSkinPixels(skinPixels);
+        setSkinAnalysis(detailedSkin);
+
+        // 4. Generate Recommendation
+        const activeShape = (manualShape || shapeClass.shape) as EyeShapeType;
+        const activeUndertone = (manualUndertone || detailedSkin.undertoneResult.undertone) as UndertoneType;
+
+        const rec = generateRecommendation(
+          detailedSkin.monkMatch.scale,
+          activeUndertone,
+          activeShape,
+          preferences
+        );
+        setRecommendation(rec);
+
+        setIsProcessing(false);
+      };
+    } catch (err: any) {
+      console.error("Vision pipeline error:", err);
+      setGeneralError(err?.message || "Failed to analyze image.");
+      setIsProcessing(false);
+    }
+  };
+
+  // Re-run recommendation whenever preferences or overrides change
+  useEffect(() => {
+    if (!skinAnalysis || !eyeShapeClassification) return;
+    const activeShape = (manualShape || eyeShapeClassification.shape) as EyeShapeType;
+    const activeUndertone = (manualUndertone || skinAnalysis.undertoneResult.undertone) as UndertoneType;
+
+    const rec = generateRecommendation(
+      skinAnalysis.monkMatch.scale,
+      activeUndertone,
+      activeShape,
+      preferences
+    );
+    setRecommendation(rec);
+  }, [preferences, manualShape, manualUndertone, skinAnalysis, eyeShapeClassification]);
+
+  // Nemotron Second Opinion API Call
+  const runNemotronVerification = async () => {
+    if (!nemotronConsent || !imageSrc || !landmarks) return;
+
+    setNemotronLoading(true);
+    setNemotronError(null);
+
+    try {
+      const cropCanvas = document.createElement("canvas");
+      cropCanvas.width = 256;
+      cropCanvas.height = 256;
+      const cropCtx = cropCanvas.getContext("2d");
+      const img = new window.Image();
+      img.src = imageSrc;
+
+      await new Promise((res) => (img.onload = res));
+      if (!cropCtx) throw new Error("Canvas context unavailable");
+
+      const eyePt = landmarks[33]; // lateral canthus
+      const cropW = img.width * 0.4;
+      const cropH = img.height * 0.4;
+      const cropX = Math.max(0, eyePt.x * img.width - cropW / 2);
+      const cropY = Math.max(0, eyePt.y * img.height - cropH / 2);
+
+      cropCtx.drawImage(img, cropX, cropY, cropW, cropH, 0, 0, 256, 256);
+      const base64Crop = cropCanvas.toDataURL("image/jpeg", 0.85);
+
+      const response = await fetch("/api/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imageCropBase64: base64Crop }),
+      });
+
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error || `Nemotron request failed (${response.status})`);
+      }
+
+      const data = await response.json();
+      setNemotronResult({
+        mstLevel: data.mst_level,
+        undertone: data.undertone,
+        eyeShape: data.eye_shape,
+        confidence: data.confidence,
+      });
+    } catch (err: any) {
+      console.warn("Nemotron second opinion failure:", err);
+      setNemotronError(err?.message || "Nemotron second opinion unavailable. Falling back to MediaPipe.");
+    } finally {
+      setNemotronLoading(false);
+    }
+  };
+
+  // Save Look to Firebase Vault
+  const handleSaveToVault = async () => {
+    if (!skinAnalysis || !eyeShapeClassification || !recommendation) return;
+
+    setSaveStatus("saving");
+    try {
+      const user = await getOrCreateAnonymousUser();
+      const activeShape = (manualShape || eyeShapeClassification.shape) as EyeShapeType;
+      const activeUndertone = (manualUndertone || skinAnalysis.undertoneResult.undertone) as UndertoneType;
+
+      await saveLookToVault(user.uid, {
+        id: `look_${Date.now()}`,
+        createdAt: new Date().toISOString(),
+        mstLevel: skinAnalysis.monkMatch.scale,
+        undertone: activeUndertone,
+        eyeShape: activeShape,
+        confidences: {
+          mst: skinAnalysis.monkMatch.confidenceMargin / 100,
+          eyeShape: eyeShapeClassification.confidence / 100,
+        },
+        questionnaire: preferences,
+        recommendation: {
+          styleName: recommendation.recommendedStyle.name,
+          primaryColor: recommendation.recommendedColors[0]?.name || "Classic Black",
+          formulaType: recommendation.formula.type,
+          smudgeResistance: recommendation.formula.smudgeResistance,
+        },
+        tryOnStyle: "winged",
+        tryOnColor: recommendation.recommendedColors[0]?.hex || "#1A1A1A",
+        nemotronUsed: !!nemotronResult,
+        agreement: nemotronResult
+          ? Math.abs(nemotronResult.mstLevel - skinAnalysis.monkMatch.scale) <= 1 &&
+            nemotronResult.eyeShape === activeShape
+          : null,
+        appVersion: "1.0.0-final",
+      });
+
+      setSaveStatus("saved");
+      setTimeout(() => setSaveStatus("idle"), 4000);
+    } catch (err) {
+      console.error("Firestore save error:", err);
+      setSaveStatus("error");
+    }
+  };
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-      {/* Top Header */}
-      <div className="text-center max-w-2xl mx-auto space-y-3 mb-10">
-        <span className="metallic-badge">Vision AI Studio</span>
-        <h1 className="text-3xl sm:text-4xl font-serif font-bold text-charcoal">
-          Real-Time Eyeliner Geometry Studio
-        </h1>
-        <p className="text-xs sm:text-sm text-charcoal-600">
-          Position your face in good lighting or upload a portrait. MediaPipe evaluates quality gates, canthal vectors, and Monk Skin Tones locally in your browser.
-        </p>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
+      {/* Page Header */}
+      <div className="pb-8 border-b border-pink-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-pearl-100 border border-pink-200 text-xs font-semibold text-metallic-600 mb-2">
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>On-Device FaceLandmarker (478 Landmarks)</span>
+          </div>
+          <h1 className="font-serif text-3xl sm:text-4xl font-bold text-charcoal">
+            Portrait Analysis & Recommendations
+          </h1>
+          <p className="text-xs sm:text-sm text-charcoal-600 mt-1">
+            Detect Monk Skin Tone 1-10, undertone, and ocular eyelid geometry from an uploaded photo.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <Link
+            href="/tryon"
+            className="btn-metallic text-xs py-2.5 px-5 flex items-center gap-2"
+          >
+            <Eye className="w-4 h-4" />
+            <span>Open Virtual Try-On</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
       </div>
 
-      {/* Camera Permission Modal */}
-      {showPermissionModal && (
-        <div className="fixed inset-0 z-50 bg-charcoal/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="glass-card bg-white p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-4 border-2 border-pink-300">
-            <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-700 flex items-center justify-center">
-              <Lock className="w-6 h-6" />
-            </div>
-            <h3 className="font-serif text-xl font-bold text-charcoal">
-              Camera Access Was Blocked
-            </h3>
-            <p className="text-xs text-charcoal-600 leading-relaxed">
-              Your browser currently blocks camera permissions for this site. To unblock:
-            </p>
-            <ol className="text-xs text-charcoal-700 list-decimal pl-4 space-y-1.5">
-              <li>Click the <strong>Tune / Lock icon</strong> on the left side of your browser URL bar.</li>
-              <li>Find <strong>Camera</strong> and toggle it to <strong>Allow</strong>.</li>
-              <li>Click <strong>Reload Page</strong> or click Request Permission below.</li>
-            </ol>
-            <div className="pt-2 flex items-center gap-3">
-              <button
-                onClick={() => {
-                  setShowPermissionModal(false);
-                  startCamera();
-                }}
-                className="btn-metallic text-xs py-2.5 px-4 flex-1 justify-center"
-              >
-                Request Permission Again
-              </button>
-              <button
-                onClick={() => {
-                  setShowPermissionModal(false);
-                  loadSamplePhoto();
-                }}
-                className="btn-outline-metallic text-xs py-2.5 px-4"
-              >
-                Use Sample Photo
-              </button>
-            </div>
-          </div>
+      {generalError && (
+        <div className="my-6">
+          <ErrorBanner message={generalError} onRetry={() => loadImage("/sample-face.jpg")} />
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left Column: Camera / Upload Viewport & Controls (7 Cols) */}
-        <div className="lg:col-span-7 space-y-6">
-          <div className="glass-card p-4 sm:p-6 bg-white/90 relative overflow-hidden">
-            {/* Viewport Frame */}
-            <div className="relative w-full aspect-[4/3] rounded-2xl bg-pearl-200/50 border border-pink-200/80 overflow-hidden flex items-center justify-center">
-              {/* Live Video Element */}
-              <video
-                ref={videoRef}
-                playsInline
-                muted
-                className={`absolute inset-0 w-full h-full object-cover scale-x-[-1] ${
-                  cameraActive ? "block" : "hidden"
-                }`}
-              />
-
-              {/* Landmark Canvas Overlay */}
-              <canvas
-                ref={canvasRef}
-                width={640}
-                height={480}
-                className={`absolute inset-0 w-full h-full object-contain ${
-                  cameraActive || uploadedImageSrc ? "block" : "hidden"
-                }`}
-              />
-
-              {/* Standby Placeholder when neither Camera nor Upload is active */}
-              {!cameraActive && !uploadedImageSrc && (
-                <div className="text-center p-6 space-y-4 max-w-md">
-                  <div className="w-16 h-16 rounded-3xl bg-pearl-100 border border-pink-300/80 flex items-center justify-center mx-auto text-metallic-500 shadow-sm">
-                    <Camera className="w-8 h-8" />
-                  </div>
-                  <div className="space-y-1">
-                    <h3 className="font-serif font-bold text-lg text-charcoal">
-                      Ready for Landmark Scanning
-                    </h3>
-                    <p className="text-xs text-charcoal-600">
-                      Choose to turn on your webcam, upload a personal photo, or use our HD sample portrait.
-                    </p>
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
-                    <button
-                      onClick={startCamera}
-                      disabled={cameraLoading}
-                      className="btn-metallic text-xs py-3 px-5 w-full sm:w-auto justify-center"
-                    >
-                      {cameraLoading ? (
-                        <>
-                          <RefreshCw className="w-4 h-4 animate-spin" />
-                          <span>Initializing Camera...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Camera className="w-4 h-4" />
-                          <span>Turn On Live Camera</span>
-                        </>
-                      )}
-                    </button>
-
-                    <button
-                      onClick={loadSamplePhoto}
-                      className="btn-outline-metallic text-xs py-3 px-5 w-full sm:w-auto justify-center text-metallic-700 border-pink-300 hover:bg-pearl-100"
-                    >
-                      <FileImage className="w-4 h-4 text-metallic-500" />
-                      <span>Use Sample HD Photo</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Live Quality Gate Banner on Viewport */}
-              {qualityGate && (
-                <div className="absolute top-3 left-3 right-3 flex items-center justify-between pointer-events-none gap-2">
-                  <div
-                    className={`flex items-center gap-2 backdrop-blur-md text-white text-[10px] px-3 py-1.5 rounded-full font-mono shadow-md ${
-                      qualityGate.passed ? "bg-emerald-900/85" : "bg-rose-900/85"
-                    }`}
-                  >
-                    {qualityGate.passed ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
-                    ) : (
-                      <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
-                    )}
-                    <span className="truncate max-w-[240px] sm:max-w-xs">{qualityGate.instruction}</span>
-                  </div>
-
-                  <div className="bg-white/85 backdrop-blur-md border border-pink-200 text-charcoal-900 text-[10px] px-3 py-1 rounded-full font-semibold shadow-xs shrink-0">
-                    Tilt: {liveMetrics.canthalTiltDegrees}°
-                  </div>
-                </div>
-              )}
-
-              {/* 20-Frames Accumulator Progress Overlay */}
-              {(cameraActive || uploadedImageSrc) && (
-                <div className="absolute bottom-3 left-3 right-3 bg-white/90 backdrop-blur-md border border-pink-200 rounded-xl p-2.5 shadow-sm">
-                  <div className="flex items-center justify-between text-[11px] font-semibold text-charcoal mb-1">
-                    <span>Quality Frames Buffer: {framesCollected} / 20</span>
-                    <span className="text-metallic-600 font-mono">{collectionProgress}% Locked</span>
-                  </div>
-                  <div className="w-full bg-pearl-200 h-1.5 rounded-full overflow-hidden">
-                    <div
-                      className="bg-metallic-pink h-full transition-all duration-300 rounded-full"
-                      style={{ width: `${collectionProgress}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Error Notification Banner if camera permission blocked */}
-            {cameraErrorType && (
-              <div className="mt-4">
-                <ErrorBanner
-                  title={
-                    cameraErrorType === "permission"
-                      ? "Camera Permission Denied"
-                      : "Camera Device Not Found"
-                  }
-                  message={
-                    cameraErrorType === "permission"
-                      ? "Your browser denied camera access. You can upload a photo or test with our sample face image below."
-                      : "No active webcam was detected. You can upload a face photo or test with our sample image below."
-                  }
-                  onRetry={startCamera}
-                />
-              </div>
-            )}
-
-            {/* Hidden File Input for Real Photo Upload */}
+      {/* Main Grid: Upload & Analysis on Left, Results on Right */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 mt-8">
+        {/* Left Column (Upload, Image Preview, Quality Gate) */}
+        <div className="lg:col-span-5 space-y-6">
+          {/* Upload Drop Zone */}
+          <div
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+            className={`glass-card p-6 rounded-3xl border-2 border-dashed transition-all text-center relative ${
+              isDragOver ? "border-metallic-400 bg-pink-50/50" : "border-pink-200/80"
+            }`}
+          >
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp"
               className="hidden"
-              onChange={handleFileUpload}
+              onChange={handleFileChange}
             />
 
-            {/* Action Bar: Switch mode, upload photo, sample image */}
-            <div className="mt-4 pt-4 border-t border-pink-100 flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-2">
-                {cameraActive ? (
-                  <button
-                    onClick={stopCamera}
-                    className="btn-outline-metallic py-1.5 px-3.5 text-xs text-rose-700 border-rose-200 hover:bg-rose-50"
-                  >
-                    Pause Camera
-                  </button>
-                ) : (
-                  <button
-                    onClick={startCamera}
-                    className="btn-outline-metallic py-1.5 px-3.5 text-xs"
-                  >
-                    Activate Camera
-                  </button>
+            {/* Photo Preview or Skeleton */}
+            {isProcessing ? (
+              <UploadSkeleton />
+            ) : imageSrc ? (
+              <div className="relative w-full aspect-square max-w-sm mx-auto rounded-2xl overflow-hidden bg-pearl-100 shadow-pearl mb-4">
+                <img
+                  ref={imageElementRef}
+                  src={imageSrc}
+                  alt="Uploaded portrait"
+                  className="w-full h-full object-cover"
+                />
+                {qualityGate && !qualityGate.passed && (
+                  <div className="absolute inset-0 bg-rose-950/60 backdrop-blur-xs flex flex-col items-center justify-center p-4 text-center text-white space-y-2">
+                    <XCircle className="w-8 h-8 text-rose-400" />
+                    <span className="text-xs font-bold uppercase tracking-wider text-rose-200">
+                      Quality Gate Alert
+                    </span>
+                    <p className="text-xs text-rose-100 max-w-xs leading-relaxed">
+                      {qualityGate.instruction}
+                    </p>
+                  </div>
                 )}
+              </div>
+            ) : null}
 
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
                 <button
                   onClick={() => fileInputRef.current?.click()}
-                  className="btn-outline-metallic py-1.5 px-3.5 text-xs text-charcoal-700 hover:text-metallic-700"
+                  className="btn-metallic text-xs py-2 px-4 flex items-center gap-1.5 w-full sm:w-auto justify-center"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  <span>Upload Photo</span>
+                  <span>Choose Face Photo</span>
                 </button>
-
                 <button
-                  onClick={loadSamplePhoto}
-                  className="px-3 py-1.5 rounded-full bg-pearl-100 hover:bg-pink-100 text-[11px] font-medium text-metallic-700 border border-pink-200"
+                  onClick={() => loadImage("/sample-face.jpg")}
+                  className="btn-outline-metallic text-xs py-2 px-4 flex items-center gap-1.5 w-full sm:w-auto justify-center"
                 >
-                  Test Sample Image
+                  <FileImage className="w-3.5 h-3.5" />
+                  <span>Use Sample Face</span>
                 </button>
               </div>
-
-              {/* Instant Test Presets */}
-              <div className="flex items-center gap-1.5 overflow-x-auto py-1">
-                <span className="text-[10px] font-bold uppercase text-charcoal-400 mr-1">
-                  Presets:
-                </span>
-                <button
-                  onClick={() => loadPreset("hooded", 2.0, 0.31, 0.72)}
-                  className="px-2 py-1 rounded-lg bg-pearl-100 hover:bg-pink-100 text-[11px] font-medium text-charcoal-700"
-                >
-                  Hooded
-                </button>
-                <button
-                  onClick={() => loadPreset("almond", 3.8, 0.36, 0.42)}
-                  className="px-2 py-1 rounded-lg bg-pearl-100 hover:bg-pink-100 text-[11px] font-medium text-charcoal-700"
-                >
-                  Almond
-                </button>
-                <button
-                  onClick={() => loadPreset("monolid", 1.5, 0.28, 0.15)}
-                  className="px-2 py-1 rounded-lg bg-pearl-100 hover:bg-pink-100 text-[11px] font-medium text-charcoal-700"
-                >
-                  Monolid
-                </button>
-                <button
-                  onClick={() => loadPreset("downturned", -4.2, 0.34, 0.50)}
-                  className="px-2 py-1 rounded-lg bg-pearl-100 hover:bg-pink-100 text-[11px] font-medium text-charcoal-700"
-                >
-                  Downturned
-                </button>
-                <button
-                  onClick={() => loadPreset("upturned", 7.5, 0.35, 0.45)}
-                  className="px-2 py-1 rounded-lg bg-pearl-100 hover:bg-pink-100 text-[11px] font-medium text-charcoal-700"
-                >
-                  Upturned
-                </button>
-              </div>
+              <p className="text-[11px] text-charcoal-400">
+                Drag & drop JPG, PNG, or WebP (max 8MB). Longest dimension scaled to 1280px.
+              </p>
             </div>
           </div>
 
-          {/* Questionnaire & Preferences Card */}
-          <div className="glass-card p-6 bg-white/90 space-y-5">
-            <div className="flex items-center gap-2">
+          {/* Quality Gate Status Card */}
+          {qualityGate && (
+            <div className="glass-card p-5 rounded-2xl space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-charcoal-800 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-metallic-500" />
+                  <span>Vision Quality Gate</span>
+                </h4>
+                <span
+                  className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
+                    qualityGate.passed
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-rose-100 text-rose-800"
+                  }`}
+                >
+                  {qualityGate.passed ? "Passed" : "Action Required"}
+                </span>
+              </div>
+              <p className="text-xs text-charcoal-600 leading-relaxed">
+                {qualityGate.instruction}
+              </p>
+              <div className="grid grid-cols-2 gap-2 pt-2 text-[11px] text-charcoal-500 border-t border-pink-100">
+                <div>
+                  Brightness:{" "}
+                  <span className="font-mono text-charcoal-800 font-semibold">
+                    {qualityGate.metrics.brightness}
+                  </span>{" "}
+                  (60-200)
+                </div>
+                <div>
+                  Blur Score:{" "}
+                  <span className="font-mono text-charcoal-800 font-semibold">
+                    {qualityGate.metrics.blurVariance}
+                  </span>{" "}
+                  (≥40)
+                </div>
+                <div>
+                  Yaw Tilt:{" "}
+                  <span className="font-mono text-charcoal-800 font-semibold">
+                    {qualityGate.metrics.yawDeg}°
+                  </span>{" "}
+                  (±25°)
+                </div>
+                <div>
+                  Pitch Tilt:{" "}
+                  <span className="font-mono text-charcoal-800 font-semibold">
+                    {qualityGate.metrics.pitchDeg}°
+                  </span>{" "}
+                  (±25°)
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Questionnaire Preferences Card */}
+          <div className="glass-card p-6 rounded-3xl space-y-4">
+            <h4 className="font-serif text-base font-bold text-charcoal flex items-center gap-2">
               <Sliders className="w-4 h-4 text-metallic-500" />
-              <h3 className="font-serif font-bold text-base text-charcoal">
-                Styling & Skill Preferences
-              </h3>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-              {/* Skill Level */}
-              <div className="space-y-1.5">
-                <label className="font-semibold text-charcoal-700">Skill Level</label>
-                <select
-                  value={preferences.skillLevel}
-                  onChange={(e: any) =>
-                    setPreferences({ ...preferences, skillLevel: e.target.value })
-                  }
-                  className="w-full bg-pearl-50 border border-pink-200 rounded-xl px-3 py-2 text-charcoal text-xs focus:ring-1 focus:ring-pink-300"
-                >
-                  <option value="beginner">Beginner (Guided)</option>
-                  <option value="intermediate">Intermediate</option>
-                  <option value="expert">Expert / Pro</option>
-                </select>
-              </div>
-
-              {/* Desired Finish */}
-              <div className="space-y-1.5">
-                <label className="font-semibold text-charcoal-700">Finish Style</label>
-                <select
-                  value={preferences.desiredFinish}
-                  onChange={(e: any) =>
-                    setPreferences({ ...preferences, desiredFinish: e.target.value })
-                  }
-                  className="w-full bg-pearl-50 border border-pink-200 rounded-xl px-3 py-2 text-charcoal text-xs focus:ring-1 focus:ring-pink-300"
-                >
-                  <option value="liquid-sharp">Liquid Sharp</option>
-                  <option value="soft-smudge">Smudged Kohl</option>
-                  <option value="gel-glam">Waterproof Gel</option>
-                  <option value="natural-fine">Natural Tightline</option>
-                </select>
-              </div>
-
-              {/* Occasion */}
-              <div className="space-y-1.5">
-                <label className="font-semibold text-charcoal-700">Occasion</label>
-                <select
-                  value={preferences.occasion}
-                  onChange={(e: any) =>
-                    setPreferences({ ...preferences, occasion: e.target.value })
-                  }
-                  className="w-full bg-pearl-50 border border-pink-200 rounded-xl px-3 py-2 text-charcoal text-xs focus:ring-1 focus:ring-pink-300"
-                >
-                  <option value="everyday">Natural Everyday</option>
-                  <option value="office">Work / Professional</option>
-                  <option value="glam">Evening Glam</option>
-                  <option value="editorial">Bold Editorial</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Explicit Nemotron Consent Box */}
-            <div className="p-4 rounded-xl bg-pearl-100/90 border border-pink-200/90 space-y-2">
-              <label className="flex items-start gap-3 cursor-pointer select-none">
+              <span>Lifestyle & Sensitivity Questionnaire</span>
+            </h4>
+            <div className="space-y-3 text-xs">
+              {/* Sensitive Eyes */}
+              <label className="flex items-center justify-between p-2.5 rounded-xl bg-white border border-pink-100 cursor-pointer hover:bg-pearl-50">
+                <span className="text-charcoal-700">Sensitive eyes or wear contact lenses?</span>
                 <input
                   type="checkbox"
-                  checked={nemotronConsent}
-                  onChange={(e) => setNemotronConsent(e.target.checked)}
-                  className="mt-1 h-4 w-4 rounded border-pink-300 text-metallic-600 focus:ring-pink-400"
+                  checked={preferences.sensitiveEyes || preferences.contactLenses}
+                  onChange={(e) =>
+                    setPreferences({
+                      ...preferences,
+                      sensitiveEyes: e.target.checked,
+                      contactLenses: e.target.checked,
+                    })
+                  }
+                  className="rounded text-metallic-500 accent-metallic-500"
                 />
-                <div className="space-y-1">
-                  <span className="text-xs font-semibold text-charcoal flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-metallic-500" />
-                    <span>Opt-in for NVIDIA Nemotron Second Opinion (nvidia/nemotron-3.5-bolt-e4b)</span>
-                  </span>
-                  <p className="text-[11px] text-charcoal-600 leading-relaxed">
-                    When checked, an ephemeral request is dispatched to our server endpoint 
-                    (https://integrate.api.nvidia.com) for finish nuances. 
-                    <strong> Never overrides primary MediaPipe geometry. 8s timeout fallback. Nothing stored.</strong>
-                  </p>
-                </div>
               </label>
-            </div>
 
-            {/* Run Analysis Action Button */}
-            <button
-              onClick={handleAnalyze}
-              disabled={isAnalyzing}
-              className="btn-metallic w-full py-3.5 text-sm uppercase tracking-wider font-semibold shadow-md shadow-pink-300/50"
-            >
-              {isAnalyzing ? (
-                <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Computing Geometric Ratios...</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-4 h-4" />
-                  <span>Generate Recommended Liner Look</span>
-                </>
-              )}
-            </button>
+              {/* Climate / Wear time */}
+              <label className="flex items-center justify-between p-2.5 rounded-xl bg-white border border-pink-100 cursor-pointer hover:bg-pearl-50">
+                <span className="text-charcoal-700">Hot/humid climate or long wear (12h+)?</span>
+                <input
+                  type="checkbox"
+                  checked={preferences.hotHumidClimate || preferences.longWear}
+                  onChange={(e) =>
+                    setPreferences({
+                      ...preferences,
+                      hotHumidClimate: e.target.checked,
+                      longWear: e.target.checked,
+                    })
+                  }
+                  className="rounded text-metallic-500 accent-metallic-500"
+                />
+              </label>
+
+              {/* Skill level */}
+              <div className="space-y-1.5 pt-1">
+                <span className="text-charcoal-700 font-medium">Application Experience Level</span>
+                <div className="grid grid-cols-2 gap-2">
+                  {(["beginner", "intermediate"] as const).map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => setPreferences({ ...preferences, skillLevel: lvl })}
+                      className={`py-2 px-3 rounded-xl capitalize font-medium transition-all ${
+                        preferences.skillLevel === lvl
+                          ? "bg-metallic-pink text-white font-semibold shadow-xs"
+                          : "bg-white text-charcoal-600 border border-pink-100"
+                      }`}
+                    >
+                      {lvl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
-        {/* Right Column: Results & Recommendation (5 Cols) */}
-        <div className="lg:col-span-5 space-y-6">
-          {result ? (
-            <div className="space-y-6 animate-fadeIn">
-              {/* Primary Style Card */}
-              <div className="glass-card p-6 bg-white/95 border-2 border-pink-300 shadow-pearl-lg relative overflow-hidden">
-                <div className="flex items-center justify-between mb-3">
-                  <span className="metallic-badge">
-                    {EYE_SHAPES_DATA[result.eyeShape.shape].name}
+        {/* Right Column (Detected Attributes, Recommendations, Nemotron, Actions) */}
+        <div className="lg:col-span-7 space-y-6">
+          {/* Primary Detected Attributes Card */}
+          {skinAnalysis && eyeShapeClassification && (
+            <div className="glass-card p-6 rounded-3xl space-y-6">
+              <div className="flex items-center justify-between pb-4 border-b border-pink-100">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-metallic-500">
+                    Computer Vision Prediction
                   </span>
-                  <div className="flex items-center gap-1 text-xs font-mono font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
-                    <span>{result.overallConfidence}% Confidence</span>
+                  <h3 className="font-serif text-xl font-bold text-charcoal">
+                    Facial & Ocular Profile
+                  </h3>
+                </div>
+                <button
+                  onClick={() => setShowOverridePanel(!showOverridePanel)}
+                  className="text-xs font-semibold text-metallic-600 hover:text-metallic-700 flex items-center gap-1 bg-pearl-100 px-3 py-1.5 rounded-lg border border-pink-200"
+                >
+                  <span>Manual Override</span>
+                  <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showOverridePanel ? "rotate-180" : ""}`} />
+                </button>
+              </div>
+
+              {/* Manual Override Dropdowns */}
+              {showOverridePanel && (
+                <div className="p-4 rounded-2xl bg-pearl-100 border border-pink-200 space-y-3 text-xs">
+                  <div className="font-semibold text-charcoal-800">
+                    Need to adjust the prediction? Select overrides below:
                   </div>
-                </div>
-
-                <h2 className="text-2xl font-serif font-bold text-charcoal mb-1">
-                  {result.primaryStyle.name}
-                </h2>
-                <p className="text-xs text-metallic-600 font-semibold mb-3">
-                  {result.primaryStyle.subtitle}
-                </p>
-                <p className="text-xs text-charcoal-600 leading-relaxed mb-4">
-                  {result.primaryStyle.description}
-                </p>
-
-                {/* SVG Visual Stroke Preview */}
-                <div className="p-4 rounded-xl bg-pearl-100 border border-pink-200/80 mb-4 flex flex-col items-center justify-center">
-                  <svg className="w-56 h-24 text-metallic-500" viewBox="0 0 200 80" fill="none">
-                    <path
-                      d="M 20,50 Q 100,20 180,50 Q 100,75 20,50 Z"
-                      stroke="#E8A1BF"
-                      strokeWidth="2"
-                      strokeDasharray="4 2"
-                    />
-                    <circle cx="100" cy="50" r="18" stroke="#D4789F" strokeWidth="1.5" fill="#FFF7FA" />
-                    <path
-                      d={result.primaryStyle.svgPathData}
-                      fill="#C45885"
-                      opacity="0.9"
-                    />
-                  </svg>
-                  <span className="text-[10px] font-mono text-charcoal-500 mt-1">
-                    Wing Angle: {result.primaryStyle.wingAngleDegrees}° • Thickness: {result.primaryStyle.thickness}
-                  </span>
-                </div>
-
-                {/* Monk Skin Tone & Undertone Analysis Box */}
-                {detailedSkin && (
-                  <div className="p-3.5 rounded-xl bg-pearl-50 border border-pink-200/80 mb-4 space-y-2 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-charcoal">
-                        Monk Skin Tone Scale (CIEDE2000):
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className="w-3.5 h-3.5 rounded-full border border-black/20"
-                          style={{ backgroundColor: detailedSkin.monkMatch.hex }}
-                        />
-                        <span className="font-bold text-charcoal font-mono">
-                          {detailedSkin.monkMatch.label}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between text-[11px] text-charcoal-500 font-mono">
-                      <span>CIELAB: L*={detailedSkin.lab.L} a*={detailedSkin.lab.a} b*={detailedSkin.lab.b}</span>
-                      <span>Hue: {detailedSkin.undertoneResult.hueAngleDegrees}°</span>
-                    </div>
-
-                    <div className="text-[11px] text-charcoal-600 bg-white p-2 rounded-lg border border-pink-100">
-                      <strong>Undertone: </strong>
-                      <span className="capitalize font-semibold text-metallic-600">
-                        {detailedSkin.undertoneResult.undertone}
-                      </span> — {detailedSkin.undertoneResult.explanation}
-                    </div>
-                  </div>
-                )}
-
-                {/* Step-by-Step Technique */}
-                <div className="space-y-2 mb-4">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-charcoal-800">
-                    Application Instructions:
-                  </h4>
-                  <ol className="space-y-1.5 text-xs text-charcoal-600 list-decimal pl-4">
-                    {result.customizedTechnique.map((step, idx) => (
-                      <li key={idx} className="leading-relaxed">
-                        {step}
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-
-                {/* Recommended Pigment Colors */}
-                <div className="space-y-2 mb-4">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-charcoal-800">
-                    Color Harmony ({result.undertone.undertone} undertone):
-                  </h4>
-                  <div className="flex flex-wrap gap-2">
-                    {result.recommendedColors.map((color) => (
-                      <div
-                        key={color.name}
-                        className="flex items-center gap-2 p-2 rounded-xl bg-pearl-50 border border-pink-200 text-xs"
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-medium text-charcoal-600 mb-1">
+                        Override Eye Shape
+                      </label>
+                      <select
+                        value={manualShape}
+                        onChange={(e) => setManualShape(e.target.value as EyeShapeType)}
+                        className="w-full p-2 rounded-xl bg-white border border-pink-200 text-charcoal"
                       >
-                        <span
-                          className="w-4 h-4 rounded-full border border-black/10 shrink-0"
-                          style={{ backgroundColor: color.hex }}
-                        />
-                        <span className="font-medium text-charcoal">{color.name}</span>
-                        <span className="text-[10px] text-metallic-600 font-semibold">
-                          ({color.finish})
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Optional Nemotron Second Opinion Panel */}
-                {result.nemotronOpinion && (
-                  <div className="p-3 rounded-xl bg-pearl-100/90 border border-pink-200/90 text-xs space-y-1 mb-4">
-                    <div className="flex items-center justify-between text-charcoal font-semibold text-[11px]">
-                      <span className="flex items-center gap-1.5 text-metallic-600">
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>NVIDIA Nemotron 2nd Opinion ({result.nemotronOpinion.model})</span>
-                      </span>
-                      <span className="text-[10px] font-mono text-charcoal-500">
-                        {result.nemotronOpinion.latencyMs}ms
-                      </span>
-                    </div>
-                    <p className="text-charcoal-600 text-xs leading-relaxed">
-                      {result.nemotronOpinion.opinionText}
-                    </p>
-                    {result.nemotronOpinion.nuanceNote && (
-                      <p className="text-[11px] text-charcoal-500 italic">
-                        Tip: {result.nemotronOpinion.nuanceNote}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {/* Low Confidence or Manual Override CTA */}
-                <div className="pt-3 border-t border-pink-100 flex items-center justify-between">
-                  <div className="text-[11px] text-charcoal-500">
-                    {result.eyeShape.isLowConfidence
-                      ? "Confidence below threshold. You can manually adjust below."
-                      : "Look not matching your anatomy?"}
-                  </div>
-                  <button
-                    onClick={() => setIsOverrideOpen(!isOverrideOpen)}
-                    className="text-xs font-bold text-metallic-600 hover:text-metallic-700 underline"
-                  >
-                    {isOverrideOpen ? "Close Adjustment" : "Manual Override"}
-                  </button>
-                </div>
-
-                {/* Manual Override Drawer */}
-                {isOverrideOpen && (
-                  <div className="mt-4 p-4 rounded-xl bg-pearl-100 border border-pink-300 space-y-3">
-                    <h5 className="text-xs font-bold uppercase tracking-wider text-charcoal">
-                      Select Your Known Eye Shape
-                    </h5>
-                    <div className="grid grid-cols-2 gap-2 text-xs">
-                      {(Object.keys(EYE_SHAPES_DATA) as EyeShapeType[]).map((shapeKey) => (
-                        <button
-                          key={shapeKey}
-                          onClick={() => setOverrideShape(shapeKey)}
-                          className={`p-2 rounded-lg text-left transition-all ${
-                            (overrideShape || result.eyeShape.shape) === shapeKey
-                              ? "bg-white text-metallic-700 font-bold border border-pink-400 shadow-xs"
-                              : "bg-white/60 text-charcoal hover:bg-white"
-                          }`}
-                        >
-                          {EYE_SHAPES_DATA[shapeKey].name}
-                        </button>
-                      ))}
+                        <option value="">Keep Detected ({eyeShapeClassification.shape})</option>
+                        <option value="hooded">Hooded</option>
+                        <option value="almond">Almond</option>
+                        <option value="monolid">Monolid</option>
+                        <option value="round">Round</option>
+                        <option value="downturned">Downturned</option>
+                        <option value="upturned">Upturned</option>
+                      </select>
                     </div>
 
-                    <div className="pt-2">
-                      <button
-                        onClick={handleApplyOverride}
-                        className="btn-metallic text-xs py-2 px-4 w-full justify-center"
+                    <div>
+                      <label className="block text-[11px] font-medium text-charcoal-600 mb-1">
+                        Override Undertone
+                      </label>
+                      <select
+                        value={manualUndertone}
+                        onChange={(e) => setManualUndertone(e.target.value as UndertoneType)}
+                        className="w-full p-2 rounded-xl bg-white border border-pink-200 text-charcoal"
                       >
-                        Apply Calibration Override
-                      </button>
+                        <option value="">Keep Detected ({skinAnalysis.undertoneResult.undertone})</option>
+                        <option value="warm">Warm</option>
+                        <option value="cool">Cool</option>
+                        <option value="neutral">Neutral</option>
+                      </select>
                     </div>
                   </div>
-                )}
+                </div>
+              )}
 
-                {/* Save Look Action */}
-                <div className="mt-5 pt-4 border-t border-pink-100 flex items-center justify-between gap-3">
-                  <button
-                    onClick={handleSaveLook}
-                    className="btn-metallic py-2.5 px-5 text-xs flex items-center gap-1.5"
-                  >
-                    <Bookmark className="w-3.5 h-3.5" />
-                    <span>Save to Look Vault</span>
-                  </button>
-
-                  {saveStatus && (
-                    <span className="text-xs font-medium text-emerald-700">
-                      {saveStatus}
+              {/* Attributes Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                {/* Monk Skin Tone */}
+                <div className="p-4 rounded-2xl bg-white border border-pink-100 shadow-xs space-y-2">
+                  <div className="flex items-center justify-between text-xs text-charcoal-500">
+                    <span>Monk Skin Tone</span>
+                    <span className="font-semibold text-metallic-600">
+                      {Math.round(skinAnalysis.monkMatch.confidenceMargin)}% Conf
                     </span>
-                  )}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div
+                      className="w-8 h-8 rounded-full border border-charcoal-300 shadow-inner"
+                      style={{ backgroundColor: skinAnalysis.monkMatch.hex }}
+                    />
+                    <div>
+                      <div className="font-serif font-bold text-lg text-charcoal">
+                        MST Level {skinAnalysis.monkMatch.scale}
+                      </div>
+                      <div className="text-[11px] text-charcoal-500">
+                        {skinAnalysis.monkMatch.label}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Undertone */}
+                <div className="p-4 rounded-2xl bg-white border border-pink-100 shadow-xs space-y-2">
+                  <div className="flex items-center justify-between text-xs text-charcoal-500">
+                    <span>Undertone</span>
+                    <span className="font-semibold text-metallic-600">
+                      Confidence High
+                    </span>
+                  </div>
+                  <div className="font-serif font-bold text-lg capitalize text-charcoal">
+                    {manualUndertone || skinAnalysis.undertoneResult.undertone}
+                  </div>
+                  <div className="text-[11px] text-charcoal-500">
+                    Lab hue angle: {skinAnalysis.undertoneResult.hueAngleDegrees.toFixed(1)}°
+                  </div>
+                </div>
+
+                {/* Eye Shape */}
+                <div className="p-4 rounded-2xl bg-white border border-pink-100 shadow-xs space-y-2">
+                  <div className="flex items-center justify-between text-xs text-charcoal-500">
+                    <span>Eye Shape</span>
+                    <span className="font-semibold text-metallic-600">
+                      {Math.round(eyeShapeClassification.confidence)}% Conf
+                    </span>
+                  </div>
+                  <div className="font-serif font-bold text-lg capitalize text-charcoal">
+                    {manualShape || eyeShapeClassification.shape}
+                  </div>
+                  <div className="text-[11px] text-charcoal-500">
+                    Tilt: {metrics?.canthalTiltDegrees.toFixed(1)}°
+                  </div>
+                </div>
+              </div>
+
+              {/* "Why This Result" Explainability Drawer */}
+              <div className="p-4 rounded-2xl bg-pearl-50 border border-pink-100/80 space-y-2 text-xs">
+                <div className="font-semibold text-charcoal-800 flex items-center gap-1.5">
+                  <Info className="w-3.5 h-3.5 text-metallic-500" />
+                  <span>Geometric Rule Explanation</span>
+                </div>
+                <p className="text-charcoal-600 leading-relaxed">
+                  {eyeShapeClassification.explanation}
+                </p>
+                <div className="text-[11px] text-charcoal-500 italic">
+                  Note: Colored filters, heavy lighting casts, and makeup may alter CIELAB skin swatch matching.
                 </div>
               </div>
             </div>
-          ) : (
-            /* Standby Results Card */
-            <div className="glass-card p-8 bg-white/80 border border-pink-200 text-center space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-pearl-200 flex items-center justify-center mx-auto text-metallic-500">
-                <Eye className="w-6 h-6" />
+          )}
+
+          {/* Expert Recommendation Results */}
+          {recommendation && (
+            <div className="glass-card p-6 rounded-3xl space-y-6">
+              <div className="pb-4 border-b border-pink-100">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-metallic-500">
+                  Formulated Recommendation
+                </span>
+                <h3 className="font-serif text-2xl font-bold text-charcoal">
+                  Your Tailored Liner Blueprint
+                </h3>
               </div>
-              <h3 className="font-serif font-bold text-lg text-charcoal">
-                Recommendations Awaiting Analysis
-              </h3>
-              <p className="text-xs text-charcoal-600 leading-relaxed max-w-sm mx-auto">
-                Turn on your camera, click <strong>&quot;Test Sample Image&quot;</strong>, or choose a quick preset on the left, then click 
-                <strong> &quot;Generate Recommended Liner Look&quot;</strong>.
-              </p>
-              <div className="pt-2">
-                <button
-                  onClick={loadSamplePhoto}
-                  className="btn-metallic text-xs py-2 px-5 mr-2"
+
+              {/* Style & Formula Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="p-4 rounded-2xl bg-white border border-pink-100 shadow-xs space-y-2">
+                  <div className="text-[11px] uppercase font-bold text-metallic-600">
+                    Recommended Style
+                  </div>
+                  <h4 className="font-serif text-lg font-bold text-charcoal">
+                    {recommendation.recommendedStyle.name}
+                  </h4>
+                  <p className="text-xs text-charcoal-600 leading-relaxed">
+                    {recommendation.recommendedStyle.description}
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-white border border-pink-100 shadow-xs space-y-2">
+                  <div className="text-[11px] uppercase font-bold text-metallic-600">
+                    Formula & Hardness
+                  </div>
+                  <div className="text-sm font-bold text-charcoal capitalize">
+                    {recommendation.formula.type} • {recommendation.formula.hardness} Hardness
+                  </div>
+                  <p className="text-xs text-charcoal-600 leading-relaxed">
+                    Smudge Resistance: <strong>{recommendation.formula.smudgeResistance}</strong>.{" "}
+                    {recommendation.formula.safetyNote}
+                  </p>
+                </div>
+              </div>
+
+              {/* Recommended Color Palette */}
+              <div className="space-y-3">
+                <div className="text-xs font-bold uppercase tracking-wider text-charcoal-700">
+                  Ranked Harmonious Shades
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {recommendation.recommendedColors.map((color, idx) => (
+                    <div
+                      key={color.name}
+                      className="p-3 rounded-xl bg-white border border-pink-100 flex items-center gap-3"
+                    >
+                      <div
+                        className="w-7 h-7 rounded-lg border border-charcoal-200 shrink-0"
+                        style={{ backgroundColor: color.hex }}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-charcoal flex items-center gap-2">
+                          <span>{color.name}</span>
+                          <span className="text-[10px] text-charcoal-400 font-normal">
+                            #{idx + 1}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-charcoal-500 truncate">
+                          {color.rationale}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="pt-2 flex flex-col sm:flex-row items-center gap-3">
+                <Link
+                  href="/tryon"
+                  className="btn-metallic w-full sm:w-auto text-xs py-3 px-6 flex items-center justify-center gap-2"
                 >
-                  Load Sample Photo
-                </button>
+                  <Eye className="w-4 h-4" />
+                  <span>Try on this Look in Canvas</span>
+                </Link>
                 <button
-                  onClick={handleAnalyze}
-                  className="btn-outline-metallic text-xs py-2 px-5"
+                  onClick={handleSaveToVault}
+                  disabled={saveStatus === "saving" || saveStatus === "saved"}
+                  className="btn-outline-metallic w-full sm:w-auto text-xs py-3 px-6 flex items-center justify-center gap-2"
                 >
-                  Run Instant Preview
+                  <Bookmark className="w-4 h-4" />
+                  <span>
+                    {saveStatus === "saving"
+                      ? "Saving..."
+                      : saveStatus === "saved"
+                      ? "Saved to Vault!"
+                      : "Save to Look Vault"}
+                  </span>
                 </button>
               </div>
             </div>
           )}
 
-          {/* Mandatory Patch-Test Disclaimer in Analysis View */}
-          <div className="p-4 rounded-xl bg-amber-50/90 border border-amber-200 text-xs text-amber-900 space-y-1">
-            <div className="flex items-center gap-2 font-semibold">
-              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
-              <span>Patch-Test Safety Protocol</span>
+          {/* NVIDIA Nemotron Optional Second Opinion Panel */}
+          <div className="glass-card p-6 rounded-3xl space-y-4 border border-purple-200/60 bg-purple-50/20">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-xl bg-purple-100 flex items-center justify-center text-purple-700">
+                  <Sparkles className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="font-serif text-base font-bold text-charcoal">
+                    NVIDIA Nemotron Second Opinion
+                  </h4>
+                  <p className="text-[11px] text-charcoal-500">
+                    Optional server-side vision AI verification (never ground truth).
+                  </p>
+                </div>
+              </div>
+              <label className="flex items-center gap-2 text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={nemotronConsent}
+                  onChange={(e) => setNemotronConsent(e.target.checked)}
+                  className="rounded text-purple-600 accent-purple-600"
+                />
+                <span className="font-semibold text-charcoal-700">Opt-in</span>
+              </label>
             </div>
-            <p className="text-[11px] text-amber-800 leading-relaxed">
-              Always test liquid/gel formulas on your wrist 24 hours prior to eyelid application. Never apply formulas inside the waterline if experiencing ocular sensitivity.
-            </p>
+
+            {nemotronConsent && (
+              <div className="space-y-3 pt-2 border-t border-purple-100 text-xs">
+                <p className="text-charcoal-600 leading-relaxed text-[11px]">
+                  <strong>Privacy Disclosure:</strong> Submits only a small cropped eye/cheek patch (max 300KB) to the server-side NVIDIA Nemotron API. Metadata is stripped, images are never logged or stored.
+                </p>
+                <button
+                  onClick={runNemotronVerification}
+                  disabled={nemotronLoading || !landmarks}
+                  className="btn-metallic bg-purple-600 hover:bg-purple-700 text-white text-xs py-2 px-4 flex items-center gap-2"
+                >
+                  {nemotronLoading ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>{nemotronLoading ? "Consulting Nemotron..." : "Run Nemotron Second Opinion"}</span>
+                </button>
+
+                {nemotronError && (
+                  <div className="p-3 rounded-xl bg-rose-50 text-rose-800 text-[11px] border border-rose-200">
+                    {nemotronError}
+                  </div>
+                )}
+
+                {nemotronResult && skinAnalysis && eyeShapeClassification && (
+                  <div className="p-4 rounded-2xl bg-white border border-purple-200 space-y-3">
+                    <div className="font-bold text-xs text-purple-900 uppercase tracking-wider">
+                      Side-by-Side Agreement Analysis
+                    </div>
+                    <div className="grid grid-cols-2 gap-4 text-xs">
+                      <div>
+                        <div className="font-semibold text-charcoal-700">MediaPipe (Primary)</div>
+                        <div>MST Level: {skinAnalysis.monkMatch.scale}</div>
+                        <div>Undertone: {skinAnalysis.undertoneResult.undertone}</div>
+                        <div>Eye Shape: {eyeShapeClassification.shape}</div>
+                      </div>
+                      <div>
+                        <div className="font-semibold text-purple-700">Nemotron (Second Opinion)</div>
+                        <div>MST Level: {nemotronResult.mstLevel}</div>
+                        <div>Undertone: {nemotronResult.undertone}</div>
+                        <div>Eye Shape: {nemotronResult.eyeShape}</div>
+                      </div>
+                    </div>
+                    <div className="pt-2 border-t border-purple-100 text-[11px] text-charcoal-600">
+                      {Math.abs(nemotronResult.mstLevel - skinAnalysis.monkMatch.scale) <= 1 &&
+                      nemotronResult.eyeShape === eyeShapeClassification.shape ? (
+                        <span className="text-emerald-700 font-semibold flex items-center gap-1">
+                          <Check className="w-3.5 h-3.5" /> Models agree! Confidence boosted slightly.
+                        </span>
+                      ) : (
+                        <span className="text-amber-700 font-semibold flex items-center gap-1">
+                          <AlertTriangle className="w-3.5 h-3.5" /> Results disagree — please confirm with manual override if needed.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>

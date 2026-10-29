@@ -1,9 +1,19 @@
-export function CameraSkeleton() {
+export function UploadSkeleton() {
   return (
-    <div className="w-full aspect-[4/3] rounded-2xl bg-pearl-200/60 animate-pulse flex flex-col items-center justify-center border border-pink-200/50 p-6">
-      <div className="w-16 h-16 rounded-full bg-pink-200/70 mb-4 animate-bounce" />
-      <div className="h-4 w-48 bg-pink-200/80 rounded-full mb-2" />
+    <div className="w-full aspect-[4/3] max-w-xl mx-auto rounded-2xl bg-pearl-200/60 animate-pulse flex flex-col items-center justify-center border-2 border-dashed border-pink-200/70 p-8 text-center">
+      <div className="w-16 h-16 rounded-full bg-pink-200/80 mb-4 animate-bounce" />
+      <div className="h-4 w-48 bg-pink-200/90 rounded-full mb-3" />
       <div className="h-3 w-32 bg-pink-100 rounded-full" />
+    </div>
+  );
+}
+
+export function CanvasSkeleton() {
+  return (
+    <div className="w-full aspect-square max-w-lg mx-auto rounded-2xl bg-pearl-200/70 animate-pulse flex flex-col items-center justify-center border border-pink-200 p-6 relative overflow-hidden">
+      <div className="w-20 h-20 rounded-full bg-pink-300/40 mb-4 animate-pulse" />
+      <div className="h-4 w-52 bg-pink-200/90 rounded-full mb-2" />
+      <div className="h-3 w-36 bg-pink-100 rounded-full" />
     </div>
   );
 }
@@ -41,4 +51,8 @@ export function TableRowSkeleton() {
       <div className="h-6 w-16 bg-pink-200/70 rounded-full" />
     </div>
   );
+}
+
+export function CameraSkeleton() {
+  return <UploadSkeleton />;
 }

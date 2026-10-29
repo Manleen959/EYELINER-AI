@@ -42,12 +42,12 @@ export default function Footer() {
               </span>
             </div>
             <p className="text-xs text-charcoal-600 leading-relaxed">
-              Precision geometric eyeliner recommendations powered by on-device MediaPipe landmark detection 
+              Precision geometric eyeliner recommendations powered by on-device MediaPipe 478 face mesh 
               and optional NVIDIA Nemotron vision refinement.
             </p>
             <div className="flex items-center gap-2 text-xs text-emerald-700 font-medium">
-              <Lock className="w-3.5 h-3.5" />
-              <span>Camera frames never leave your device.</span>
+              <Lock className="w-3.5 h-3.5 shrink-0" />
+              <span>Uploaded photos stay in your browser and are never saved to cloud storage.</span>
             </div>
           </div>
 
@@ -59,7 +59,12 @@ export default function Footer() {
             <ul className="space-y-2.5 text-xs">
               <li>
                 <Link href="/analyze" className="text-charcoal-600 hover:text-metallic-600 transition-colors">
-                  Live Camera Studio
+                  Upload & Analyze
+                </Link>
+              </li>
+              <li>
+                <Link href="/tryon" className="text-charcoal-600 hover:text-metallic-600 transition-colors">
+                  Virtual Try-On Canvas
                 </Link>
               </li>
               <li>
@@ -69,12 +74,12 @@ export default function Footer() {
               </li>
               <li>
                 <Link href="/evaluation" className="text-charcoal-600 hover:text-metallic-600 transition-colors">
-                  Precision Metrics & Benchmarks
+                  Evaluation & Benchmarks
                 </Link>
               </li>
               <li>
                 <Link href="/about" className="text-charcoal-600 hover:text-metallic-600 transition-colors">
-                  Methodology & Mathematical Rules
+                  Methodology & Ethics
                 </Link>
               </li>
             </ul>
@@ -88,7 +93,11 @@ export default function Footer() {
             <ul className="space-y-2.5 text-xs text-charcoal-600">
               <li className="flex items-center gap-1.5">
                 <CheckCircle2 className="w-3.5 h-3.5 text-metallic-400" />
-                <span>MediaPipe 468 Face Mesh</span>
+                <span>MediaPipe 478 Face Mesh</span>
+              </li>
+              <li className="flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-metallic-400" />
+                <span>Monk Skin Tone Scale (1-10)</span>
               </li>
               <li className="flex items-center gap-1.5">
                 <CheckCircle2 className="w-3.5 h-3.5 text-metallic-400" />
@@ -96,11 +105,7 @@ export default function Footer() {
               </li>
               <li className="flex items-center gap-1.5">
                 <CheckCircle2 className="w-3.5 h-3.5 text-metallic-400" />
-                <span>NVIDIA Nemotron Vision (Consent-only)</span>
-              </li>
-              <li className="flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-metallic-400" />
-                <span>Firebase Anonymous Auth</span>
+                <span>NVIDIA Nemotron (Consent-only second opinion)</span>
               </li>
             </ul>
           </div>
@@ -111,18 +116,18 @@ export default function Footer() {
               Privacy & Ethics
             </h5>
             <p className="text-xs text-charcoal-600 leading-relaxed mb-3">
-              We uphold strict privacy-by-design. MediaPipe runs strictly in client WebAssembly. NVIDIA Nemotron vision receives only a 128px cropped eye patch after explicit opt-in, never retained.
+              We uphold strict privacy-by-design. MediaPipe runs strictly in client WebAssembly. NVIDIA Nemotron vision receives only a small cropped eye/cheek image after explicit consent, never stored.
             </p>
             <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-metallic-600">
               <Heart className="w-3 h-3 text-metallic-400 fill-metallic-400" />
-              <span>Designed for all eye shapes & tones</span>
+              <span>Inclusive design across all tones & shapes</span>
             </div>
           </div>
         </div>
 
         {/* Bottom Bar */}
         <div className="pt-8 flex flex-col sm:flex-row items-center justify-between text-xs text-charcoal-400 gap-4">
-          <p>© {new Date().getFullYear()} EyeLiner AI Studio. All rights reserved.</p>
+          <p>© {new Date().getFullYear()} EyeLiner AI Studio. Final-Year Research Project.</p>
           <div className="flex items-center gap-6">
             <Link href="/about" className="hover:text-charcoal-800 transition-colors">
               Privacy Protocol
@@ -131,7 +136,7 @@ export default function Footer() {
               Patch Test Guide
             </Link>
             <Link href="/evaluation" className="hover:text-charcoal-800 transition-colors">
-              Accuracy Transparency
+              Fairness Transparency
             </Link>
           </div>
         </div>

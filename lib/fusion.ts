@@ -26,21 +26,14 @@ export function fusePredictions(
   }
 
   // Adjust confidence slightly if Nemotron agrees
-  let adjustedConfidence = primary.overallConfidence;
+  let adjustedConfidence = primary.confidence;
   if (secondOpinion.agreesWithShape) {
-    adjustedConfidence = Math.min(99, primary.overallConfidence + 2);
-  }
-
-  // If Nemotron provided an interesting finish nuance, enrich the formulas
-  const enrichedFormulas = [...primary.productFormulas];
-  if (secondOpinion.suggestedFinish && !enrichedFormulas.some(f => f.includes(secondOpinion.suggestedFinish!))) {
-    enrichedFormulas.push(`Nemotron Suggestion: ${secondOpinion.suggestedFinish}`);
+    adjustedConfidence = Math.min(0.99, primary.confidence + 0.02);
   }
 
   return {
     ...primary,
-    overallConfidence: adjustedConfidence,
-    productFormulas: enrichedFormulas,
+    confidence: adjustedConfidence,
     nemotronOpinion: secondOpinion,
     hasSecondOpinion: true,
     fusionSummary: `MediaPipe geometry verified with NVIDIA Nemotron second opinion (${secondOpinion.latencyMs}ms).`,

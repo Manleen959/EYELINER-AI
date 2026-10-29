@@ -1,0 +1,56 @@
+{
+  "rules": [
+    {
+      "id": "RULE_DOWNTURNED_1",
+      "targetShape": "downturned",
+      "condition": "canthalTiltDegrees < -2.5",
+      "minTilt": -45.0,
+      "maxTilt": -2.5,
+      "rationale": "Lateral canthus lies significantly below the medial canthus horizontal axis.",
+      "source": "NEEDS EXPERT REVIEW"
+    },
+    {
+      "id": "RULE_UPTURNED_1",
+      "targetShape": "upturned",
+      "condition": "canthalTiltDegrees > 6.0",
+      "minTilt": 6.0,
+      "maxTilt": 45.0,
+      "rationale": "Lateral canthus shows marked upward elevation above the horizontal axis.",
+      "source": "NEEDS EXPERT REVIEW"
+    },
+    {
+      "id": "RULE_ROUND_1",
+      "targetShape": "round",
+      "condition": "palpebralApertureRatio > 0.41",
+      "minAperture": 0.41,
+      "maxAperture": 1.0,
+      "rationale": "High vertical palpebral fissure aperture relative to intercanthal horizontal width.",
+      "source": "NEEDS EXPERT REVIEW"
+    },
+    {
+      "id": "RULE_HOODED_1",
+      "targetShape": "hooded",
+      "condition": "creaseOcclusionRatio > 0.65",
+      "minOcclusion": 0.65,
+      "maxOcclusion": 1.0,
+      "rationale": "Supratarsal dermatochalasis or skin fold overhangs the upper eyelid margin when looking forward.",
+      "source": "NEEDS EXPERT REVIEW"
+    },
+    {
+      "id": "RULE_MONOLID_1",
+      "targetShape": "monolid",
+      "condition": "creaseOcclusionRatio < 0.22",
+      "minOcclusion": 0.0,
+      "maxOcclusion": 0.22,
+      "rationale": "Absence of a prominent supratarsal crease fold with smooth epicanthic transition.",
+      "source": "NEEDS EXPERT REVIEW"
+    },
+    {
+      "id": "RULE_ALMOND_BASELINE",
+      "targetShape": "almond",
+      "condition": "canthalTilt -2.5 to 6.0 AND aperture 0.30 to 0.41 AND occlusion 0.22 to 0.65",
+      "rationale": "Symmetric oval palpebral fissure with balanced canthal tilt and visible mobile lid.",
+      "source": "NEEDS EXPERT REVIEW"
+    }
+  ]
+}

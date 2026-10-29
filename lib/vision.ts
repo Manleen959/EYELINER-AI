@@ -51,12 +51,14 @@ export interface QualityGateResult {
   failureCode?:
     | "NO_FACE"
     | "MULTIPLE_FACES"
+    | "FACE_TOO_SMALL"
     | "BLUR_DETECTED"
     | "TOO_DARK"
     | "TOO_BRIGHT"
     | "HEAD_TURNED_SIDEWAYS"
     | "HEAD_TILTED_VERTICAL"
-    | "EYES_CLOSED";
+    | "EYES_CLOSED"
+    | "OCCLUSION";
   metrics: QualityGateMetrics;
 }
 
@@ -83,9 +85,9 @@ let faceLandmarkerInstance: FaceLandmarker | null = null;
 let isInitializing = false;
 
 /**
- * Initializes MediaPipe FaceLandmarker with 478 landmarks in VIDEO mode
+ * Initializes MediaPipe FaceLandmarker with 478 landmarks in IMAGE mode (in-browser)
  */
-export async function getFaceLandmarker(): Promise<FaceLandmarker | null> {
+export async function getFaceLandmarker(runningMode: "IMAGE" | "VIDEO" = "IMAGE"): Promise<FaceLandmarker | null> {
   if (typeof window === "undefined") return null;
   if (faceLandmarkerInstance) return faceLandmarkerInstance;
   if (isInitializing) {
@@ -107,7 +109,7 @@ export async function getFaceLandmarker(): Promise<FaceLandmarker | null> {
       },
       outputFaceBlendshapes: false,
       outputFacialTransformationMatrixes: false,
-      runningMode: "VIDEO",
+      runningMode: runningMode,
       numFaces: 2, // Allow detecting multiple to trigger quality gate reject
       minFaceDetectionConfidence: 0.5,
       minFacePresenceConfidence: 0.5,
@@ -127,7 +129,7 @@ export async function getFaceLandmarker(): Promise<FaceLandmarker | null> {
             "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
           delegate: "CPU",
         },
-        runningMode: "VIDEO",
+        runningMode: runningMode,
         numFaces: 2,
       });
       return faceLandmarkerInstance;
@@ -282,7 +284,7 @@ export function evaluateQualityGate(
     return {
       passed: false,
       failureCode: "NO_FACE",
-      instruction: "No face detected — please center your face in the camera view.",
+      instruction: "No face detected — please upload a photo where your face is clearly visible.",
       metrics: { blurVariance: 0, brightness: 0, yawDeg: 0, pitchDeg: 0, leftEAR: 0, rightEAR: 0, faceCount: 0 },
     };
   }
@@ -291,29 +293,42 @@ export function evaluateQualityGate(
     return {
       passed: false,
       failureCode: "MULTIPLE_FACES",
-      instruction: "Multiple faces detected — please ensure only one person is in the frame.",
+      instruction: "Multiple faces detected — please upload a photo with only one person.",
       metrics: { blurVariance: 0, brightness: 0, yawDeg: 0, pitchDeg: 0, leftEAR: 0, rightEAR: 0, faceCount },
     };
   }
 
-  // Check 2: Blur Detection (Laplacian Variance threshold >= 40)
+  // Check 2: Face Size (< 20% of image width)
+  const leftCheek = landmarks[234];
+  const rightCheek = landmarks[454];
+  const faceWidth = Math.abs(rightCheek.x - leftCheek.x);
+  if (faceWidth < 0.20) {
+    return {
+      passed: false,
+      failureCode: "FACE_TOO_SMALL",
+      instruction: "Face is too small in the frame (less than 20% width) — please upload a closer portrait.",
+      metrics: { blurVariance: 0, brightness: 0, yawDeg: 0, pitchDeg: 0, leftEAR: 0, rightEAR: 0, faceCount },
+    };
+  }
+
+  // Check 3: Blur Detection (Laplacian Variance threshold >= 40)
   const blurVariance = computeLaplacianVariance(imageData);
   if (blurVariance < 40) {
     return {
       passed: false,
       failureCode: "BLUR_DETECTED",
-      instruction: "Hold steady — camera motion or focus is too blurry.",
+      instruction: "Image appears blurry — please upload a sharper, higher-resolution photo.",
       metrics: { blurVariance, brightness: 0, yawDeg: 0, pitchDeg: 0, leftEAR: 0, rightEAR: 0, faceCount },
     };
   }
 
-  // Check 3: Brightness Check (60 - 200)
+  // Check 4: Brightness Check (60 - 200)
   const brightness = computeBrightness(imageData);
   if (brightness < 60) {
     return {
       passed: false,
       failureCode: "TOO_DARK",
-      instruction: "Lighting is too dark (brightness < 60) — please move into better lighting.",
+      instruction: "Lighting is too dark (brightness < 60) — please upload a photo taken in natural light.",
       metrics: { blurVariance, brightness, yawDeg: 0, pitchDeg: 0, leftEAR: 0, rightEAR: 0, faceCount },
     };
   }
@@ -321,18 +336,18 @@ export function evaluateQualityGate(
     return {
       passed: false,
       failureCode: "TOO_BRIGHT",
-      instruction: "Lighting is overexposed (brightness > 200) — reduce direct glare.",
+      instruction: "Lighting is overexposed (brightness > 200) — please avoid harsh flash or direct glare.",
       metrics: { blurVariance, brightness, yawDeg: 0, pitchDeg: 0, leftEAR: 0, rightEAR: 0, faceCount },
     };
   }
 
-  // Check 4: Head Yaw/Pitch (<= 25 deg)
+  // Check 5: Head Yaw/Pitch (<= 25 deg)
   const { yawDeg, pitchDeg } = computeHeadPose(landmarks);
   if (Math.abs(yawDeg) > 25) {
     return {
       passed: false,
       failureCode: "HEAD_TURNED_SIDEWAYS",
-      instruction: "Please look straight ahead — head is turned too far to the side.",
+      instruction: "Head is turned sideways (>25°) — please upload a straight front-facing portrait.",
       metrics: { blurVariance, brightness, yawDeg, pitchDeg, leftEAR: 0, rightEAR: 0, faceCount },
     };
   }
@@ -340,25 +355,25 @@ export function evaluateQualityGate(
     return {
       passed: false,
       failureCode: "HEAD_TILTED_VERTICAL",
-      instruction: "Please keep your head level — head is tilted too far up or down.",
+      instruction: "Head is tilted vertically (>25°) — please look straight ahead level with camera.",
       metrics: { blurVariance, brightness, yawDeg, pitchDeg, leftEAR: 0, rightEAR: 0, faceCount },
     };
   }
 
-  // Check 5: Eyes Open (EAR >= 0.18)
+  // Check 6: Eyes Open (EAR >= 0.18)
   const { leftEAR, rightEAR } = computeEAR(landmarks);
   if (leftEAR < 0.18 || rightEAR < 0.18) {
     return {
       passed: false,
       failureCode: "EYES_CLOSED",
-      instruction: "Please keep both eyes open for accurate eyelid contour analysis.",
+      instruction: "Eyes appear closed or squinting — please ensure eyes are open and looking forward.",
       metrics: { blurVariance, brightness, yawDeg, pitchDeg, leftEAR, rightEAR, faceCount },
     };
   }
 
   return {
     passed: true,
-    instruction: "Frame quality optimal — scanning facial geometry...",
+    instruction: "Photo quality verified — landmarking geometry and Monk Skin Tone...",
     metrics: { blurVariance, brightness, yawDeg, pitchDeg, leftEAR, rightEAR, faceCount },
   };
 }

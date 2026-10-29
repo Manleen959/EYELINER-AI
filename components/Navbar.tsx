@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { Sparkles, Camera, History, BarChart3, Info, Menu, X, ShieldCheck } from "lucide-react";
+import { Sparkles, ScanFace, Eye, History, BarChart3, Info, Menu, X, ShieldCheck, Upload } from "lucide-react";
 
 export default function Navbar() {
   const pathname = usePathname();
@@ -11,14 +11,15 @@ export default function Navbar() {
 
   const navLinks = [
     { name: "Home", href: "/", icon: Sparkles },
-    { name: "Live Studio", href: "/analyze", icon: Camera },
+    { name: "Analyze", href: "/analyze", icon: ScanFace },
+    { name: "Virtual Try-On", href: "/tryon", icon: Eye },
     { name: "Look Vault", href: "/history", icon: History },
     { name: "Evaluation", href: "/evaluation", icon: BarChart3 },
     { name: "Method & Ethics", href: "/about", icon: Info },
   ];
 
   return (
-    <header className="sticky top-0 z-50 w-full bg-white/80 backdrop-blur-md border-b border-pink-100 transition-all">
+    <header className="sticky top-0 z-50 w-full bg-white/85 backdrop-blur-md border-b border-pink-100 transition-all">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-20">
           {/* Brand Logo */}
@@ -45,7 +46,7 @@ export default function Navbar() {
                 <Link
                   key={item.name}
                   href={item.href}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold tracking-wide transition-all ${
+                  className={`flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-semibold tracking-wide transition-all ${
                     isActive
                       ? "bg-white text-metallic-600 shadow-sm border border-pink-200"
                       : "text-charcoal-600 hover:text-charcoal-900 hover:bg-white/50"
@@ -62,18 +63,18 @@ export default function Navbar() {
           <div className="hidden lg:flex items-center gap-4">
             <div className="flex items-center gap-1.5 text-[11px] text-charcoal-600 bg-white border border-emerald-200/80 px-3 py-1.5 rounded-full shadow-xs">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Edge Vision • 0 Biometrics Stored</span>
+              <span>In-Browser Vision • No Photos Saved</span>
             </div>
             <Link href="/analyze" className="btn-metallic text-xs uppercase tracking-wider py-2.5 px-5">
-              <Camera className="w-4 h-4" />
-              <span>Launch Studio</span>
+              <Upload className="w-4 h-4" />
+              <span>Upload Photo</span>
             </Link>
           </div>
 
           {/* Mobile Menu Button */}
           <div className="flex md:hidden items-center gap-2">
             <Link href="/analyze" className="btn-metallic text-xs py-2 px-3.5">
-              <Camera className="w-3.5 h-3.5" />
+              <Upload className="w-3.5 h-3.5" />
             </Link>
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
@@ -111,14 +112,14 @@ export default function Navbar() {
           <div className="pt-3 border-t border-pink-100/80">
             <div className="flex items-center gap-2 text-xs text-charcoal-600 bg-pearl-100 px-3 py-2 rounded-lg mb-3">
               <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Zero-Storage Client-Side Processing</span>
+              <span>Zero Photo Storage • On-Device MediaPipe</span>
             </div>
             <Link
               href="/analyze"
               onClick={() => setMobileMenuOpen(false)}
               className="btn-metallic w-full text-center text-sm py-3 justify-center"
             >
-              Open Camera Studio
+              Upload & Analyze Face
             </Link>
           </div>
         </div>
