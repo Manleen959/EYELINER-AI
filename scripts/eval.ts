@@ -251,7 +251,7 @@ export function runFullEvaluation() {
   };
 
   const outputDir = path.join(rootDir, "public", "eval");
-  fs.makedirsSync ? fs.makedirsSync(outputDir) : fs.mkdirSync(outputDir, { recursive: true });
+  fs.mkdirSync(outputDir, { recursive: true });
   const outputFile = path.join(outputDir, "results.json");
   fs.writeFileSync(outputFile, JSON.stringify(results, null, 2), "utf-8");
 
