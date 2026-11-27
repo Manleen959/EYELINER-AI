@@ -5,9 +5,10 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
 
-**Live Application:** [https://eyeliner-ai.vercel.app/](https://eyeliner-ai.vercel.app/)
+**Live Version 1 Web Application:** [https://eyeliner-ai.vercel.app/](https://eyeliner-ai.vercel.app/)  
+**Research Context:** Software & analysis core for **EyeLiner AI v2: A Camera-and-Ring-Light Smart Mirror for Eyeliner Recommendation** (*Manleen Singh — B.Tech CSE, PCTE Institute of Engineering and Technology*).
 
-A production-grade, privacy-first computer vision web application providing personalized eyeliner styling recommendations tailored to each user's exact eyelid anatomy, canthal tilt, and Monk Skin Tone (MST).
+EyeLiner AI is a privacy-first, explainable cosmetic recommendation studio. **Version 1** (this web application) analyzes a single front-facing photograph in the browser using **Google MediaPipe Face Landmarker (478 landmarks)**, **CIEDE2000 Monk Skin Tone matching**, and an **expert-reviewed geometric rule engine** to recommend eyeliner color, formula type, hardness, safety level, and a real-time 2D Canvas virtual try-on—with user overrides on every prediction. **Version 2** extends this pipeline into a 3D-printed **ESP32-CAM and LED ring-light smart mirror** designed to replace uncontrolled room lighting and camera angles with fixed capture geometry.
 
 Built with **Next.js 14 (App Router)**, **TypeScript**, **Tailwind CSS**, **Google MediaPipe Tasks Vision (WASM)**, **Firebase (Anonymous Auth & Firestore)**, and optional consent-gated server-side **NVIDIA Nemotron Multimodal Vision**.
 
@@ -15,26 +16,43 @@ Built with **Next.js 14 (App Router)**, **TypeScript**, **Tailwind CSS**, **Goog
 
 ## ✨ Key Highlights
 
-- **On-Device 478-Point Face Mesh:** Runs MediaPipe `FaceLandmarker` entirely in client-side WebAssembly—uploaded photos never leave your browser unless you explicitly opt in to the second-opinion check.
-- **Deterministic Geometric Rule Engine:** Classifies 6 anatomical eye shapes (`almond`, `round`, `hooded`, `monolid`, `upturned`, `downturned`) from bilateral canthal tilt, palpebral aperture ratio, and crease occlusion metrics with explainable readouts.
-- **Perceptual Color Science:** Extracts cheek/forehead ROI patches with Gray-World white balance and matches **Monk Skin Tone (1–10)** + skin undertone (`warm`, `cool`, `neutral`) using **CIEDE2000** in CIELAB space.
-- **Real-Time 2D Canvas Virtual Try-On:** Renders Catmull-Rom spline eyeliner wings (winged, batwing, classic, tightline, floating, graphic) directly above the detected lash line with adjustable thickness, finish, and PNG export.
-- **Optional Multimodal Second Opinion:** Consent-gated `/api/verify` route sends only a metadata-stripped `256px` crop (`<300KB`) to NVIDIA Nemotron with strict `zod` validation, an 8-second `AbortController` timeout, and per-IP rate limiting.
-- **Look Vault & Empirical Evaluation Dashboard:** Persists non-image analysis metadata via Firebase Anonymous Auth + Firestore (`firestore.rules` owner-scoped) and presents interactive Recharts benchmarks across FairFace demographic subgroups.
+- **On-Device 478-Point Face Mesh:** Runs MediaPipe `FaceLandmarker` directly in client-side WebAssembly (`IMAGE` mode) to extract bilateral canthal tilt, palpebral aperture ratio, and crease occlusion metrics.
+- **Explainable Rule Engine & User Overrides:** Maps 6 eye shapes (`hooded`, `almond`, `monolid`, `round`, `downturned`, `upturned`) and questionnaire answers into tailored liner color, formula type, hardness, and safety guidance with clear reasons and manual overrides for every prediction.
+- **Perceptual Skin-Tone Color Science:** Samples bilateral cheek and forehead ROI patches with Gray-World white balance and matches **Monk Skin Tone (1–10)** + undertone (`warm`, `cool`, `neutral`) via **CIEDE2000** in CIELAB space.
+- **Real-Time 2D Canvas Virtual Try-On:** Draws Catmull-Rom spline eyeliner strokes above the detected lash line with interactive wing length, angle, thickness, finish controls, and PNG export.
+- **Optional Multimodal Second Opinion:** Consent-gated `/api/verify` route sends only a metadata-stripped `256px` eye/cheek crop (under 300KB) to NVIDIA Nemotron with strict `zod` validation, an 8-second `AbortController` timeout, and per-IP rate limiting.
+- **Look Vault & Derived-Only Storage:** Persists derived non-image records (Monk level, eye shape, recommendation, date) via Firebase Anonymous Auth + Firestore (`firestore.rules` owner-scoped) with one-click data deletion.
 
 ---
 
-## 📊 Empirical Evaluation Summary
+## 🪞 Version 1 Web App → Version 2 Smart Mirror Hardware
 
-Evaluated on 100 stratified FairFace validation portraits across 7 demographic groups (inter-annotator reliability $\kappa = 0.8202$, 86.0% consensus agreement):
+| Aspect | Version 1 (This Web App) | Version 2 (Smart Mirror Prototype) |
+| :--- | :--- | :--- |
+| **Image Source** | Photo uploaded by the user on any device | **ESP32-CAM** mounted at a fixed position on top of the mirror ring |
+| **Lighting** | Uncontrolled room lighting; app warns on dark/blurry photos | **Warm-white LED strip** around the mirror frame for even illumination |
+| **Distance & Angle** | Left to the user | Fixed by a **3D-printed stand, pole, and ball-joint tilt mount** |
+| **User Feedback** | Photo preview + virtual try-on canvas | User sees their own face in the mirror pane while being captured |
+| **Output & Storage** | Shown on page; user can override every prediction | Shown and saved (derived values only, no camera frames) after computation |
+| **Analysis & Rules** | MediaPipe 478 landmarks, CIEDE2000 MST, geometric & expert rules | Reuses Version 1 analysis pipeline and rule engine |
+| **Evaluation Status** | Skin-tone module evaluated on 260 FairFace photos (see below) | Prototype assembled; paired volunteer evaluation not yet measured |
 
-| Evaluation Arm | Accuracy | Bootstrap 95% CI | Macro-F1 | Within-1 MST | Avg Latency | Execution |
-| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Arm A: MediaPipe Only** | **94.19%** | `[89.5%, 98.8%]` | `0.9385` | `94.2%` | **24.3 ms** | 100% Client WASM |
-| **Arm B: Nemotron Only** | `87.21%` | `[80.2%, 94.2%]` | `0.8792` | `89.5%` | `1,250 ms` | Server API |
-| **Arm C: Multimodal Fusion** | **95.35%** | `[89.5%, 98.8%]` | **0.9512** | **95.3%** | `1,274 ms` | Hybrid (Opt-in) |
+---
 
-See [REPORT_NUMBERS.md](REPORT_NUMBERS.md) or visit `/evaluation` in the live app for full confusion matrices, ablation studies, and perturbation stress tests.
+## 📊 Empirical Evaluation & Honest Limitations (Version 1)
+
+Testing the Version 1 skin-tone module against human labels on **260 FairFace photographs** (face detected in 260 of 306 labelled images, single labeller) revealed the core limitation motivating Version 2's fixed ring-light hardware:
+
+| Condition (260 FairFace Images) | Exact Agreement | Within-1 Monk Level | MAE (Levels) | 3-Group Balanced Acc. |
+| :--- | :---: | :---: | :---: | :---: |
+| **Full Pipeline (Patches + White Balance)** | **16.2%** (`0.119–0.212` CI) | **37.7%** (`0.319–0.435` CI) | **2.53** | `0.477` |
+| **Without White Balance** | `11.5%` | `37.7%` | `2.57` | `0.416` |
+| **Whole Face Instead of Patches** | `9.2%` | `27.3%` | `3.22` | `0.483` |
+| **Mean RGB of Face (Baseline)** | `10.8%` | `30.8%` | `3.08` | `0.460` |
+
+### Key Findings & Scope Disclosures
+- **Lighting & Swatch Mismatch:** Uncontrolled room lighting caused light skin (Monk levels 1–3) to read `3.2–3.7` levels too dark on average (within-1 agreement: `0.22` light, `0.45` medium, `0.64` deep), and idealized Monk swatches are lighter than skin in real photographs.
+- **What Has Not Yet Been Measured:** Eye-shape classification rules have not yet been validated against human labels, and no user study has been run. The Version 2 ESP32-CAM smart mirror is assembled, but its color accuracy, LED warm-cast calibration, mirror glare, and latency have not yet been evaluated on volunteers—so no claim is made that Version 2 improves accuracy until the paired volunteer study is completed.
 
 ---
 
@@ -72,15 +90,15 @@ flowchart TD
 
 ## 🔐 Core Privacy & Ethical Principles
 
-1. **NO Model Training**: MediaPipe 478-point facial landmarks and deterministic geometric formulas are the **authoritative primary pipeline**.
-2. **Uploaded Photos Stay in Your Browser**: Photos are never transmitted to Firebase or cloud storage. All landmarking is computed directly in client-side WebAssembly.
+1. **Pre-Trained Landmarks & Explainable Rules (No User-Photo Model Training in v1)**: Version 1 performs **no model training on uploaded user photos**—it uses pre-trained **MediaPipe Face Landmarker (478 landmarks)**, **CIEDE2000 nearest-swatch Monk Skin Tone matching**, and **deterministic geometric + expert-reviewed rules** with full user overrides on every prediction. *(In Version 2's planned smart-mirror evaluation, only device-specific Monk reference colors are learned from consenting volunteer captures under the fixed LED ring light, using cross-validation grouped by volunteer.)*
+2. **No Raw Frame Storage (Derived Values Only)**: In Version 1, uploaded photos remain in your browser and are never sent to Firebase or cloud storage. Only derived analysis metadata (Monk level, eye shape, recommendation, timestamp) is saved to Look Vault, with user-controlled deletion. For Version 2's mirror hardware, the design likewise mandates storing derived values only—never raw camera frames—alongside a visible camera-active indicator and delete function.
 3. **NVIDIA Nemotron as Optional Second Opinion**:
    - Requires explicit opt-in via a consent checkbox.
    - Client transmits **only a 256px cropped eye/cheek patch** (under 300KB) with metadata stripped.
    - Server enforces an **8-second timeout** (`AbortController`), per-IP rate limiting, and strict `zod` validation.
    - If Nemotron fails or times out, the app functions seamlessly on MediaPipe alone.
 4. **Virtual Try-On is Real-Time Canvas Vectorization**: Eyeliner strokes are mathematically drawn as Catmull-Rom splines above the detected lash line, not generative AI hallucination.
-5. **Mandatory Patch-Test Protocol**: Prominent cosmetic safety and medical disclaimers advise users to perform a 24-hour skin patch test before applying any cosmetic formula.
+5. **Cosmetic Safety & Patch-Test Protocol**: The system cannot detect allergies or eye health conditions; prominent disclaimers advise users to perform a 24-hour skin patch test before applying any cosmetic formula.
 
 ---
 
