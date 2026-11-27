@@ -1,35 +1,50 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requestNemotronOpinion, NemotronRequest } from "@/lib/nemotron";
+import { z } from "zod";
+import { requestNemotronOpinion } from "@/lib/nemotron";
+import { checkIpRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export const maxDuration = 10; // Keep execution short & bounded within 10s
 
+const NemotronRequestSchema = z.object({
+  croppedEyeImageBase64: z.string().max(450000).optional(),
+  mediaPipeShape: z.enum(["almond", "round", "hooded", "monolid", "upturned", "downturned"]),
+  canthalTilt: z.number().min(-45).max(45),
+  apertureRatio: z.number().min(0).max(2).optional(),
+  monkSkinScale: z.number().int().min(1).max(10).optional(),
+  detectedUndertone: z.enum(["warm", "cool", "neutral"]),
+});
+
 export async function POST(req: NextRequest) {
   try {
-    const body: NemotronRequest = await req.json();
-
-    // Privacy check: If image is provided, ensure client is sending a small cropped ROI (<= 500KB), NEVER a full uncompressed 4K video frame
-    if (body.croppedEyeImageBase64 && body.croppedEyeImageBase64.length > 500000) {
+    const ip = getClientIp(req);
+    if (!checkIpRateLimit(ip)) {
       return NextResponse.json(
-        {
-          error: "Payload exceeds 128px crop privacy limit. Only small cropped eye/cheek ROI is allowed.",
-        },
-        { status: 413 }
+        { error: "Rate limit exceeded. Please wait a few minutes before trying again." },
+        { status: 429 }
       );
     }
 
-    const opinion = await requestNemotronOpinion(body);
+    const rawBody = await req.json().catch(() => null);
+    const parsed = NemotronRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Invalid request payload." },
+        { status: 400 }
+      );
+    }
+
+    const opinion = await requestNemotronOpinion(parsed.data);
 
     return NextResponse.json(opinion);
-  } catch (err: any) {
-    console.error("API /api/nemotron error:", err);
+  } catch {
     return NextResponse.json(
       {
         success: false,
-        model: "nvidia/nemotron-3.5-bolt-e4b",
+        model: process.env.NEMOTRON_MODEL || "nvidia/nemotron-3.5-super-vl-120b-a12b",
         opinionText: "Nemotron service unavailable. MediaPipe rules remain authoritative.",
         agreesWithShape: true,
         latencyMs: 0,
-        error: err.message || "INTERNAL_ERROR",
+        error: "INTERNAL_ERROR",
       },
       { status: 500 }
     );

@@ -33,7 +33,10 @@ export async function requestNemotronOpinion(
 ): Promise<NemotronSecondOpinion> {
   const startTime = Date.now();
   const apiKey = process.env.NVIDIA_API_KEY;
-  const model = process.env.NVIDIA_MODEL || "nvidia/nemotron-3.5-bolt-e4b";
+  const model =
+    process.env.NEMOTRON_MODEL ||
+    process.env.NVIDIA_MODEL ||
+    "nvidia/nemotron-3.5-super-vl-120b-a12b";
 
   if (!apiKey || apiKey.trim() === "" || apiKey.includes("your_nvidia")) {
     return {

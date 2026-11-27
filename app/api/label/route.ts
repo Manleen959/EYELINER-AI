@@ -2,9 +2,23 @@ import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 
+const ALLOWED_EYE_SHAPES = new Set([
+  "almond",
+  "round",
+  "hooded",
+  "monolid",
+  "upturned",
+  "downturned",
+  "skip",
+]);
+
+function normalizeAnnotator(value: string | null | undefined): "A" | "B" {
+  return value === "B" ? "B" : "A";
+}
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const annotator = searchParams.get("annotator") || "A";
+  const annotator = normalizeAnnotator(searchParams.get("annotator"));
 
   const fairfaceDir = path.join(process.cwd(), "dataset", "fairface");
   if (!fs.existsSync(fairfaceDir)) {
@@ -47,11 +61,26 @@ export async function POST(req: NextRequest) {
   try {
     const { annotator, filename, eyeShape } = await req.json();
 
-    if (!annotator || !filename) {
+    if (!annotator || !filename || !eyeShape) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
     }
 
-    const cleanAnnotator = annotator === "B" ? "B" : "A";
+    const cleanFilename = path.basename(String(filename));
+    if (!/^[a-zA-Z0-9._-]+$/.test(cleanFilename)) {
+      return NextResponse.json({ error: "Invalid filename" }, { status: 400 });
+    }
+
+    if (!ALLOWED_EYE_SHAPES.has(String(eyeShape))) {
+      return NextResponse.json({ error: "Invalid eyeShape label" }, { status: 400 });
+    }
+
+    const fairfaceDir = path.join(process.cwd(), "dataset", "fairface");
+    const targetImagePath = path.join(fairfaceDir, cleanFilename);
+    if (!fs.existsSync(targetImagePath)) {
+      return NextResponse.json({ error: "Image not found in dataset" }, { status: 404 });
+    }
+
+    const cleanAnnotator = normalizeAnnotator(String(annotator));
     const annotatorFile = path.join(
       process.cwd(),
       "dataset",
@@ -71,7 +100,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Update label
-    labels[filename] = eyeShape;
+    labels[cleanFilename] = String(eyeShape);
 
     // Write back CSV
     const rows = ["filename,eye_shape"];

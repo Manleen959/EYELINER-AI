@@ -1,34 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { checkIpRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export const maxDuration = 10; // Next.js route max duration (must encompass 8s timeout)
 
-// Rate limiting map (per IP: max 20 requests per 10 minutes)
-const ipRateLimitMap = new Map<string, { count: number; resetTime: number }>();
-
-function checkRateLimit(ip: string): boolean {
-  const now = Date.now();
-  const limitData = ipRateLimitMap.get(ip);
-
-  if (!limitData || now > limitData.resetTime) {
-    ipRateLimitMap.set(ip, { count: 1, resetTime: now + 10 * 60 * 1000 });
-    return true;
-  }
-
-  if (limitData.count >= 20) {
-    return false;
-  }
-
-  limitData.count++;
-  return true;
-}
+const BASE64_IMAGE_REGEX =
+  /^(data:image\/(jpeg|jpg|png|webp);base64,)?[A-Za-z0-9+/=]+$/;
 
 // Zod Schema for incoming request
 const VerifyRequestSchema = z.object({
   imageCropBase64: z
     .string()
     .min(100, "Image payload too small")
-    .max(450000, "Image payload exceeds 300KB limit"), // base64 representation of max ~300KB
+    .max(450000, "Image payload exceeds 300KB limit") // base64 representation of max ~300KB
+    .refine((val) => BASE64_IMAGE_REGEX.test(val.trim()), {
+      message: "Image payload must be a valid base64-encoded JPEG, PNG, or WebP crop.",
+    }),
 });
 
 // Zod Schema for strict Nemotron JSON output
@@ -42,8 +29,8 @@ const NemotronOutputSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     // 1. IP Rate Limiting
-    const ip = req.headers.get("x-forwarded-for") || req.ip || "127.0.0.1";
-    if (!checkRateLimit(ip)) {
+    const ip = getClientIp(req);
+    if (!checkIpRateLimit(ip)) {
       return NextResponse.json(
         { error: "Rate limit exceeded. Please wait a few minutes before trying again." },
         { status: 429 }
@@ -127,9 +114,8 @@ Strict Instructions:
       clearTimeout(timeoutId);
 
       if (!response.ok) {
-        const errorText = await response.text().catch(() => "");
         return NextResponse.json(
-          { error: `NVIDIA API error (${response.status}): ${errorText.substring(0, 100)}` },
+          { error: `NVIDIA API returned status ${response.status}.` },
           { status: 502 }
         );
       }
