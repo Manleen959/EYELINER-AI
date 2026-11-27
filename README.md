@@ -37,6 +37,19 @@ Built with **Next.js 14 (App Router)**, **TypeScript**, **Tailwind CSS**, **Goog
 | **Analysis & Rules** | MediaPipe 478 landmarks, CIEDE2000 MST, geometric & expert rules | Reuses Version 1 analysis pipeline and rule engine |
 | **Evaluation Status** | Skin-tone module evaluated on 260 FairFace photos (see below) | Prototype assembled; paired volunteer evaluation not yet measured |
 
+### Prototype Gallery & 3D Fabrication
+
+| Assembled Smart Mirror (LED Ring On) | Assembled Smart Mirror (LED Ring Off) | ESP32-CAM Capture Module |
+| :---: | :---: | :---: |
+| <img src="docs/images/prototype-led-on.jpg" alt="Assembled EyeLiner AI v2 prototype with LED ring lit" width="260"/> | <img src="docs/images/prototype-led-off.jpg" alt="Assembled EyeLiner AI v2 prototype with LED ring unlit" width="260"/> | <img src="docs/images/esp32-cam-unit.jpg" alt="ESP32-CAM capture board beside ruler" width="200"/> |
+
+| Ring Frame 3D Printing | Stand & Ball-Joint Slicer View | Layer Preview & Printed Base |
+| :---: | :---: | :---: |
+| <img src="docs/images/ring-frame-3d-print.jpg" alt="3D printing the circular ring frame" width="280"/> | <img src="docs/images/stand-slicer-view.jpg" alt="Slicer view of base, pole, lock nut, and socket plate" width="240"/> | <img src="docs/images/stand-layer-preview.jpg" alt="Layer preview of stand and ball joint" width="220"/><br/><img src="docs/images/printed-stand-base.jpg" alt="Printed base and pole with three-hole mount plate" width="180"/> |
+
+#### Version 2 Smart Mirror Data Flow
+![EyeLiner AI v2 Data Flow](docs/images/v2-dataflow.png)
+
 ---
 
 ## 📊 Empirical Evaluation & Honest Limitations (Version 1)
@@ -53,6 +66,8 @@ Testing the Version 1 skin-tone module against human labels on **260 FairFace ph
 ### Key Findings & Scope Disclosures
 - **Lighting & Swatch Mismatch:** Uncontrolled room lighting caused light skin (Monk levels 1–3) to read `3.2–3.7` levels too dark on average (within-1 agreement: `0.22` light, `0.45` medium, `0.64` deep), and idealized Monk swatches are lighter than skin in real photographs.
 - **What Has Not Yet Been Measured:** Eye-shape classification rules have not yet been validated against human labels, and no user study has been run. The Version 2 ESP32-CAM smart mirror is assembled, but its color accuracy, LED warm-cast calibration, mirror glare, and latency have not yet been evaluated on volunteers—so no claim is made that Version 2 improves accuracy until the paired volunteer study is completed.
+
+![Version 1 FairFace Skin-Lightness and Mean Error Evaluation](docs/images/v1-fairface-skin-tone-eval.png)
 
 ---
 
@@ -116,6 +131,7 @@ flowchart TD
 │   └── api/                  # Server routes (/api/verify, /api/nemotron, /api/label)
 ├── components/               # Shared UI components (Navbar, Footer, ErrorBanner)
 ├── data/                     # MST swatches, geometric rules, styles & shade catalog
+├── docs/images/              # Prototype hardware photos, 3D fabrication & eval figures
 ├── lib/                      # Core vision, CIEDE2000 color, fusion, try-on & Firebase SDK
 ├── scripts/                  # Unit tests (test-color.js, test-rules.js), eval.ts, kappa.ts
 ├── firestore.rules           # Owner-scoped Firestore security rules
