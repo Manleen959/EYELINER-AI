@@ -42,30 +42,30 @@ See [REPORT_NUMBERS.md](REPORT_NUMBERS.md) or visit `/evaluation` in the live ap
 
 ```mermaid
 flowchart TD
-    User([User uploads photo]) --> EXIF[EXIF orientation & 1280px downscale]
-    EXIF --> Gate{Quality Gate Check}
-    Gate -- Fails --> Reject[Friendly quality error prompt]
-    Gate -- Passes --> MP[MediaPipe 478 FaceMesh in IMAGE mode]
-    
-    MP --> Geo[Bilateral Eye Geometry:\nCanthal tilt, aperture, crease occlusion]
-    MP --> Color[Cheek & Forehead Patches:\nGray-World WB, CIEDE2000 Monk Skin Tone 1-10]
-    
-    Geo --> Rules[Rule Engine: eyeshape-rules.json]
-    Color --> RulesRec[Recommender: rules.json]
-    
-    Rules --> Result[Predicted Eye Shape + Confidence + Explainability]
-    RulesRec --> RecResult[Ranked Colors, Type, Hardness, Smudge Band]
-    
-    Result --> Consent{User Nemotron Opt-in?}
-    Consent -- No --> Primary[Pure MediaPipe Rule Output]
-    Consent -- Yes --> Crop[256px Crop Eye/Cheek < 300KB]
-    Crop --> NemoAPI[/api/verify: NVIDIA Nemotron Vision 8s timeout]
-    NemoAPI --> Fusion[Multimodal Agreement Fusion]
-    
-    Primary --> Canvas[Virtual Try-On 2D Canvas Engine]
+    User(["User uploads photo"]) --> EXIF["EXIF orientation & 1280px downscale"]
+    EXIF --> Gate{"Quality Gate Check"}
+    Gate -- "Fails" --> Reject["Friendly quality error prompt"]
+    Gate -- "Passes" --> MP["MediaPipe 478 FaceMesh in IMAGE mode"]
+
+    MP --> Geo["Bilateral Eye Geometry:<br/>Canthal tilt, aperture, crease occlusion"]
+    MP --> Color["Cheek & Forehead Patches:<br/>Gray-World WB, CIEDE2000 Monk Skin Tone 1-10"]
+
+    Geo --> Rules["Rule Engine: eyeshape-rules.json"]
+    Color --> RulesRec["Recommender: rules.json"]
+
+    Rules --> Result["Predicted Eye Shape + Confidence + Explainability"]
+    RulesRec --> RecResult["Ranked Colors, Type, Hardness, Smudge Band"]
+
+    Result --> Consent{"User Nemotron Opt-in?"}
+    Consent -- "No" --> Primary["Pure MediaPipe Rule Output"]
+    Consent -- "Yes" --> Crop["256px Crop Eye & Cheek (under 300KB)"]
+    Crop --> NemoAPI["API /api/verify: NVIDIA Nemotron Vision 8s timeout"]
+    NemoAPI --> Fusion["Multimodal Agreement Fusion"]
+
+    Primary --> Canvas["Virtual Try-On 2D Canvas Engine"]
     Fusion --> Canvas
-    Canvas --> UserPreview([Interactive Slider, Finish Controls & PNG Export])
-    Canvas --> CloudSave[Firebase Anonymous Auth & Firestore]
+    Canvas --> UserPreview(["Interactive Slider, Finish Controls & PNG Export"])
+    Canvas --> CloudSave["Firebase Anonymous Auth & Firestore"]
 ```
 
 ---
